@@ -49,7 +49,9 @@ async fn main() -> Result<(), control::docker::Error> {
     // Configure middleware
     let mut pipeline = MiddlewarePipeline::new();
     println!("Configuring middleware...");
-    pipeline.add(Box::new(LoggingMiddleware));
+    if std::env::var_os("MINIPAAS_ACCESS_LOG").is_some() {
+        pipeline.add(Box::new(LoggingMiddleware));
+    }
     pipeline.add(Box::new(
         AddHeadersMiddleware::new()
             .add_request_header("X-Gateway", "reverse-proxy")
