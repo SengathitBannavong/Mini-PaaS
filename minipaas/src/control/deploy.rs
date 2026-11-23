@@ -106,7 +106,16 @@ async fn run(s: &AppState, id: i64, host: &str, req: DeployReq) -> Result<Deploy
     s.router.set_route(&host, &health_path, urls.clone()); // Swap here
     let t = Instant::now();
     let cut = match old_routes {
-        Some(old) => drain(&old, Duration::from_secs(30)).await,
+        // bench controls
+        Some(old) => match std::env::var("MINIPAAS_DRAIN").as_deref() {
+            Ok("none") => old.in_flight(), // remove blue right now after the swap
+            Ok("fixed") => {
+                // fixed wait
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                old.in_flight()
+            }
+            _ => drain(&old, Duration::from_secs(30)).await,
+        },
         None => 0,
     };
     let drain_ms = t.elapsed().as_millis();

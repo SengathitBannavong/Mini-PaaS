@@ -1,6 +1,6 @@
 use bollard::Docker;
 use bollard::models::{ContainerCreateBody, ContainerInspectResponse};
-use bollard::plugin::ContainerSummary;
+use bollard::plugin::{ContainerSummary, HostConfig};
 use bollard::query_parameters::{
     CreateContainerOptions, CreateImageOptionsBuilder, InspectContainerOptions,
     ListContainersOptionsBuilder, RemoveContainerOptionsBuilder, StartContainerOptions,
@@ -85,6 +85,13 @@ pub async fn start_replica(
             ("minipaas.port".to_string(), spec.port.to_string()),
             ("minipaas.health_path".to_string(), health_path.to_string()),
         ])),
+        // bench: same CPUs as the other systems app gets (e.g. "4-7") unset = no limit
+        host_config: Some(HostConfig {
+            cpuset_cpus: std::env::var("MINIPAAS_REPLICA_CPUS")
+                .ok()
+                .filter(|s| !s.is_empty()),
+            ..Default::default()
+        }),
         ..Default::default()
     };
     let id = docker
