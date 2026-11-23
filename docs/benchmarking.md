@@ -1,60 +1,45 @@
 # Benchmarking
 
-How to load-test the router, and how the main experiment (goal **M5**) is set up.
-
 ## Requirements
 
-- Docker
-- Rust toolchain
-- [vegeta](https://github.com/tsenart/vegeta)
-- `python3` (standard library only)
+Linux, Docker, Rust, [vegeta](https://github.com/tsenart/vegeta), `jq`, `python3`, images `nginx:1.27` and `traefik:v3.6.25`.
 
-## Steady-load test (available now)
-
-Measures the router under constant load, **without** a version switch. This gives the baseline numbers.
+## Run
 
 ```sh
-docker build -t testapp:v1 --build-arg VERSION=v1 minipaas
-bench/vegeta-test.sh 500 60s     # rate (req/s), duration
+./bench.sh images                 # testapp v1, v2, broken (again after changing backend.rs)
+./bench.sh run mine s1            # one run: per-second table + summary line
+# Run 1 time (default 10) + All scenario + Report
+RUNS=1 SYSTEMS="mine nginx traefik-hc" SCENARIOS="s0 s1 s3 s6 s7" ./bench.sh matrix
 ```
 
-The script:
+Commit first: every result records the git commit, and `-dirty` is flagged in the manifest.
 
-1. starts `testapp:v1` as container `bench-blue` on `127.0.0.1:18081`
-2. builds and starts the router (release build) on `127.0.0.1:3000`, log in `/tmp/router.log`
-3. waits until `Host: app.localhost` answers
-4. attacks at a fixed rate and saves the raw results to `/tmp/vegeta-<timestamp>.bin`
-5. prints vegeta's summary, then a per-second table from `bench/report-vegeta.py`
-6. stops the router and removes the container on exit
-
-Per-second table columns:
-
-| Column | Meaning |
+| System | What a switch does |
 |---|---|
-| `sec` | Second since the first request |
-| `requests` | Requests sent in that second |
-| `errors` | **Failed requests**: status ≥ 500 or connection error (vegeta code `0`) |
-| `p99_ms` | 99th-percentile latency in ms |
-| `v1`, `v2` | How many responses came from each Version (the test app answers with its version name) |
+| `mine` | `POST /apps/app.localhost/deploy`: pull, start green, wait Ready, swap the Route, drain blue, remove it |
+| `mine-fixed`, `mine-none` | the same, but blue is removed after a fixed 3 s / right away (`MINIPAAS_DRAIN`): the controls |
+| `nginx` | start the new version, wait until it answers, point the upstream at it, `nginx -s reload` |
+| `traefik` | start the new version with the router labels (Docker provider), wait until Traefik serves it, `docker stop` the old one |
+| `traefik-hc` | the same, plus Traefik's own health check (`GET /` every 200 ms) and retry middleware (3 attempts): Traefik set up the way it is meant to be run, the main comparison |
 
-The test app always takes 100–200 ms, so latencies below 100 ms mean something is wrong.
+`traefik` and `traefik-hc` differ only in labels on the app containers. In both, Traefik adds a new container to the load balancer as soon as it starts; the health check only takes it out again when it fails.
 
-## M5 experiment: version switch under load (planned)
+| Scenario | Load | Switches |
+|---|---|---|
+| `s0` | 60 s | none: overhead of the proxy itself |
+| `s1` | 60 s | v1 → v2 at second 20 |
+| `s3` | 60 s | as `s1`, long requests last 35 s (more than the 30 s drain limit) |
+| `s6` | 60 s | a broken release (answers 500) at second 20: v1 must keep serving |
+| `s7` | 300 s | v1 ↔ v2 every 10 s (29 switches) |
 
-| Item | Setting |
-|---|---|
-| Load | Fixed rate, ~500 req/s for 60 s |
-| Switch | At second 20 of each run |
-| Test app | `testapp:v1` → `testapp:v2` (slow on purpose so requests are in flight during the switch) |
-| Runs | 10 per system; report median and min–max |
-| Metrics | Failed requests, p99 per second, **Route-effective time** |
-| Systems | This router; Nginx (edit config, `nginx -s reload`); Traefik (Docker provider) |
-| Environment | Same machine, same containers, local only (not through Cloudflare Tunnel) |
+1 request in 200 is `/?delay=5000` so long requests are always in flight.
 
-Load and run counts are starting values and may change to fit the test machine. Results are reported as measured, even if Nginx or Traefik do as well or better.
-
-Still to build: the switch step in the script (start `v2`, trigger the switch at second 20) and the Nginx/Traefik variants.
+Each system under test gets CPU #2 and 2 GB, the test apps CPUs #4–#7, vegeta CPUs #8–#15 (`taskset`, systemd scope,
+`docker --cpuset-cpus`).
 
 ## Results
 
-None recorded yet. Each result should note: date, commit hash, machine (CPU, RAM, OS), rate and duration.
+- `bench/report.py` reads `/tmp/bench`
+- `--save` writes `bench/results/<date_time>/` (`result.md`, `manifest.md`,
+`summary.csv`, per-second CSVs, raw data). Columns are explained at the top of `bench/report.py`.
