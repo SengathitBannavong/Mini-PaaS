@@ -74,5 +74,9 @@ async fn handle(
         .and_then(|v| v.parse().ok())
         .unwrap_or(100 + jitter as u64);
     tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
-    Ok(Response::new(Full::new(Bytes::from(format!("{name}\n")))))
+    let mut res = Response::new(Full::new(Bytes::from(format!("{name}\n"))));
+    if name == "broken" {
+        *res.status_mut() = hyper::StatusCode::INTERNAL_SERVER_ERROR;
+    }
+    Ok(res)
 }
