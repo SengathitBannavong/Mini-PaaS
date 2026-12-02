@@ -18,6 +18,9 @@ pub struct AppState {
     /// one Deployment at a time across all Apps
     pub deploy_lock: tokio::sync::Mutex<()>,
     pub api_key: String,
+    /// argon2 PHC string of the admin password, None = browser login disable
+    pub admin_hash: Option<String>,
+    pub sessions: crate::control::auth::Sessions,
     /// std Mutex: lock only for one query, never across an .await
     pub db: Mutex<Connection>,
 }

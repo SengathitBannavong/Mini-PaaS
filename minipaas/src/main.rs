@@ -25,6 +25,16 @@ struct Gateway {
 
 #[tokio::main]
 async fn main() -> Result<(), control::docker::Error> {
+    // `echo -n 'password' | minipaas hash-password` -> value for MINIPAAS_ADMIN_HASH
+    if std::env::args().nth(1).as_deref() == Some("hash-password") {
+        let mut pw = String::new();
+        std::io::stdin().read_line(&mut pw)?;
+        println!(
+            "{}",
+            control::auth::hash_password(pw.trim_end_matches(['\r', '\n']))
+        );
+        return Ok(());
+    }
     // Configure our routes
     println!("Configuring routes...");
     let api_key = std::env::var("MINIPAAS_API_KEY").unwrap_or_default();
@@ -37,6 +47,8 @@ async fn main() -> Result<(), control::docker::Error> {
         docker: bollard::Docker::connect_with_local_defaults()?,
         deploy_lock: tokio::sync::Mutex::new(()),
         api_key,
+        admin_hash: std::env::var("MINIPAAS_ADMIN_HASH").ok(),
+        sessions: Default::default(),
         db: std::sync::Mutex::new(control::db::open(
             &std::env::var("MINIPAAS_DB").unwrap_or_else(|_| "minipaas.db".to_string()),
         )?),
