@@ -4,7 +4,7 @@ A single-node Platform-as-a-Service: give it a Docker image and a domain name, a
 
 The core is an ingress **router written from scratch** in Rust (`tokio` + `hyper`). The goal is not to compete with real platforms but to understand how they work and to **measure** what happens during a version switch, compared with Nginx (`nginx -s reload`) and Traefik.
 
-> **Status:** week 9 of 14. The router and the control plane work: deploy an image through the API and it is reachable through the router. Connection draining, the admin UI and the measurements are next. See [Roadmap](#roadmap).
+> **Status:** M1–M4 done: Host router, control plane, health checks + load balancing, blue-green deploy with connection draining. M5 benchmark results are in [bench/results](bench/results/). Admin UI and auth are next. Progress is tracked in [GitHub milestones](https://github.com/SengathitBannavong/Mini-PaaS/milestones).
 
 This is a university project (Project III, IT3940, Hanoi University of Science and Technology). The full proposal is in [`docs/proposal.md`](docs/proposal.md).
 
@@ -96,15 +96,15 @@ docs/
 
 Main goals (from the [proposal](docs/proposal.md#3-goals)):
 
-- [x] **M1** — Router that routes by the `Host` header; routing table can change at runtime without restarting the process
-- [x] **M2** — Control plane deploys an app from a Docker image and registers its route automatically *(weeks 8–9)*
-- [x] **M3** — Active HTTP health checks and load balancing (round-robin) across Replicas
-- [ ] **M4** — Zero-downtime blue-green deploy with connection draining *(weeks 10–11)*
-- [ ] **M5** — Measure the version switch under load: failed requests, p99 latency, time until the route takes effect; compare with Nginx and Traefik *(week 12)*
-- [ ] **M6** — Web admin UI: create, deploy and watch apps; live version-switch progress over SSE *(weeks 10–12)*
-- [ ] **M7** — Minimal auth for the control plane: browser session cookie + API key for CI *(weeks 10–11)*
+- [x] **[M1](https://github.com/SengathitBannavong/Mini-PaaS/milestone/1)** — Router that routes by the `Host` header; routing table can change at runtime without restarting the process
+- [x] **[M2](https://github.com/SengathitBannavong/Mini-PaaS/milestone/2)** — Control plane deploys an app from a Docker image and registers its route automatically
+- [x] **[M3](https://github.com/SengathitBannavong/Mini-PaaS/milestone/3)** — Active HTTP health checks and load balancing (round-robin) across Replicas
+- [x] **[M4](https://github.com/SengathitBannavong/Mini-PaaS/milestone/4)** — Zero-downtime blue-green deploy with connection draining
+- [ ] **[M5](https://github.com/SengathitBannavong/Mini-PaaS/milestone/5)** — Measure the version switch under load: failed requests, p99 latency, time until the route takes effect; compare with Nginx and Traefik
+- [ ] **[M6](https://github.com/SengathitBannavong/Mini-PaaS/milestone/6)** — Web admin UI: create, deploy and watch apps; live version-switch progress over SSE
+- [ ] **[M7](https://github.com/SengathitBannavong/Mini-PaaS/milestone/7)** — Minimal auth for the control plane: browser session cookie + API key for CI
 
-Stretch goals:
+Stretch goals ([milestone](https://github.com/SengathitBannavong/Mini-PaaS/milestone/9)):
 
 - [ ] **E1** — TLS via ACME using an existing library
 - [ ] **E2** — Run the admin UI as an app on the platform itself
