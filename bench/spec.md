@@ -25,7 +25,7 @@
 |---|---|---|
 | S0 | ไม่สลับเลย (baseline) | overhead ของ router เอง |
 | S1 | สลับปกติ | กรณีพื้นฐาน |
-| S2 | `drain=none` (negative control) | การทดลองจับ failed ได้จริง ต้องเห็น > 0 |
+| S2 | `drain=none` (negative control) — ใน `bench.sh` คือ system `mine-none` + scenario `s1` | การทดลองจับ failed ได้จริง ต้องเห็น > 0 |
 | S3 | request ยาว 35 วินาที > drain timeout | ระบบไหนตัด request อย่างไร |
 | S4 (cut) | keep-alive หลายพัน connection (k6) | ผู้ใช้ทุกคนได้ v2 หลังสลับกี่วินาที |
 | S5 (cut) | POST ที่มี body | request ที่ retry ไม่ได้ ห้ามหาย |
