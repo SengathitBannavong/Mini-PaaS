@@ -54,6 +54,9 @@ async fn main() -> Result<(), control::docker::Error> {
             &std::env::var("MINIPAAS_DB").unwrap_or_else(|_| "minipaas.db".to_string()),
         )?),
     });
+    if state.admin_hash.is_none() {
+        println!("Browser login disabled: set MINIPAAS_ADMIN_HASH (value from `minipaas hash-password`)");
+    }
 
     // Start background health checks
     println!("Starting health checks...");
