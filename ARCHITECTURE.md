@@ -1,9 +1,6 @@
 # Architecture
 
-This document describes the **target** architecture of Mini PaaS. Each part is marked:
-
-- ✅ **implemented** — exists in the code today
-- 🚧 **planned** — designed but not written yet
+How Mini PaaS fits together. Read this first; the details live in [docs/](docs/README.md).
 
 Terms in **bold** (App, Version, Replica, Route, …) have exact meanings defined in [docs/CONTEXT.md](docs/CONTEXT.md).
 
@@ -11,93 +8,112 @@ Terms in **bold** (App, Version, Replica, Route, …) have exact meanings define
 
 ![System overview](docs/images/system-overview.svg)
 
-Mini PaaS runs on **one Linux host with Docker Engine** as **one process** that contains two parts sharing memory:
+Mini PaaS runs on **one Linux host with Docker Engine** as **one process** (`minipaas`) with two parts that share memory:
 
-| Part | Job | Status |
+| Part | Listens on | Job |
 |---|---|---|
-| **Router** | Accepts HTTP requests on `:3000`, finds the **Route** for the request's `Host`, forwards it to a **Ready** **Replica** | ✅ |
-| **Control plane** | HTTP API (`axum`) on `127.0.0.1:3001`: receives deploy commands, drives Docker, stores state in SQLite, replaces the **Routing table**, streams progress over SSE, serves the admin UI | 🚧 |
+| **Router** | `127.0.0.1:3000` | Receives HTTP requests, finds the **Route** for the request's `Host`, forwards it to a **Ready** **Replica** (round-robin) |
+| **Control plane** | `127.0.0.1:3001` | HTTP API (`axum`): deploys images, drives Docker, keeps Deployment history in SQLite, replaces Routes, streams progress over SSE, serves the admin UI |
 
-They share the **Routing table** in memory instead of talking over a protocol. Why: [ADR 0001](docs/adr/0001-router-and-control-plane-in-one-process.md).
+They share the **Routing table** in memory instead of talking over a protocol ([ADR 0001](docs/adr/0001-router-and-control-plane-in-one-process.md)).
 
 External pieces:
 
-| Piece | Used for | Status |
-|---|---|---|
-| Docker Engine (via `bollard`) | Pull images, run/remove containers on the default `bridge` network (no published ports, [ADR 0002](docs/adr/0002-route-to-container-ip-on-bridge.md)); container labels are the source of truth for running Replicas ([ADR 0003](docs/adr/0003-docker-labels-are-the-source-of-truth.md)) | 🚧 |
-| SQLite | History of **Deployments** only (one `deployments` table) | 🚧 |
-| Admin UI (Vite + React + TS) | Static files served by the control plane | 🚧 |
-| Cloudflare Tunnel | Public URL for the demo (not used for measurements) | 🚧 |
+| Piece | Used for |
+|---|---|
+| Docker Engine (via `bollard`) | Pull images, run and remove containers on the default `bridge` network. The Router reaches containers by IP, no published ports ([ADR 0002](docs/adr/0002-route-to-container-ip-on-bridge.md)). Container labels are the source of truth for what runs ([ADR 0003](docs/adr/0003-docker-labels-are-the-source-of-truth.md)) |
+| SQLite (`rusqlite`, bundled) | History of **Deployments** only: one `deployments` table |
+| Admin UI (Vite + React + TypeScript) | Built to `minipaas/ui/dist`, embedded in the release binary, served by the control plane ([ADR 0005](docs/adr/0005-async-deploy-sse-and-embedded-ui.md)) |
 
-## Request path ✅
+## Request path (Router)
 
-What happens to one request, in order (`minipaas/src/main.rs`, `handle_request`):
+One request, in order (`minipaas/src/main.rs`, `handle_request`):
 
-1. **Accept** — a `tokio` task per TCP connection, served by `hyper` HTTP/1.1.
-2. **Middleware (request side)** — each middleware may modify the request or answer early. Today: logging, add `X-Gateway` header.
-3. **Find Route** — `Host` header, port stripped, lower-cased (`Users.Localhost:3000` → `users.localhost`). No Route → `404`.
-4. **Pick Replica** — round-robin over Replicas currently marked Ready. None Ready → `503`.
-5. **Forward** — rewrite the URI to the Replica's address (path and query unchanged), drop hop-by-hop headers (`Connection`, `Upgrade`, …), set `X-Forwarded-For`, keep all other client headers (`Cookie`, `Authorization`, …). Uses a pooled keep-alive client. Replica unreachable → `502`.
-6. **Middleware (response side)** — in reverse order. Today: logging with latency, add `X-Powered-By` header.
+1. **Accept**: one `tokio` task per TCP connection, served by `hyper` HTTP/1.1.
+2. **Middleware, request side**: in the order added; any middleware may answer early. Today: access log (only with `MINIPAAS_ACCESS_LOG`), add `X-Gateway: reverse-proxy`.
+3. **Find Route**: `Host` header, port stripped, lower-cased (`Users.Localhost:3000` → `users.localhost`). No Route → `404`.
+4. **Pick Replica**: round-robin over the Route's Ready Replicas. None Ready → `503`.
+5. **Count In-flight**: an `InFlight` guard is attached to the response body; it is dropped when the body has been fully sent ([algorithms](docs/algorithms.md#3-in-flight-counting)).
+6. **Forward**: absolute URI to the Replica (path and query unchanged), hop-by-hop headers removed, `X-Forwarded-For` set, every other header kept. Pooled keep-alive client. Replica unreachable → `502`.
+7. **Middleware, response side**: in reverse order. Today: access log with latency, add `X-Powered-By`.
 
-## Routing table ✅ (partly)
+## Routing table
 
 ```
 Router
 └── RwLock<HashMap<host, Arc<Route>>>
-    └── Route { host, health_path, RwLock<Vec<Backend>>, round-robin counter }
+    └── Route { host, health_path, RwLock<Vec<Backend>>, round-robin counter: AtomicUsize }
+        └── Backend { url, healthy, in_flight: Arc<AtomicUsize> }      (Backend = Replica)
 ```
 
-- A request clones the `Arc<Route>` under a short read lock, then works on that snapshot. Replacing a host's Route therefore never shows a request a half-updated Route: it sees the old one or the new one.
-- Today `Router::set_route` replaces **one host at a time**. 🚧 The design in CONTEXT.md says the whole table is replaced at once; this becomes needed if one deploy ever touches more than one host.
-- 🚧 Routes are hard-coded in `main.rs` until the control plane exists. On start-up the control plane will rebuild the table from the labels (`minipaas.host`, `minipaas.port`, `minipaas.health_path`) of the containers still running; per host it keeps the Version of the newest container and removes the rest ([ADR 0003](docs/adr/0003-docker-labels-are-the-source-of-truth.md)).
+- A request clones the `Arc<Route>` under a short read lock and works on that snapshot. `Router::set_route` builds a new `Route` and swaps the `Arc`, so a request sees the old Route or the new one, never a mix.
+- Swaps are per host. Nothing today changes several hosts at once.
+- On start the control plane rebuilds the table from the labels of running containers (`deploy::recover`, [ADR 0003](docs/adr/0003-docker-labels-are-the-source-of-truth.md)).
 
-## Health checks ✅
+## Health checks
 
-A background task (`minipaas/src/router/health.rs`) runs every 10 s. For each Replica it sends `GET <health_path>` (default `/`) and marks it Ready only on a `2xx` within 3 s. A plain TCP connect is not enough. Replicas that are not Ready are skipped in step 4 above.
+A background task (`router/health.rs`) runs every 10 s. For each Replica it sends `GET <health_path>` and marks it Ready only on a `2xx` within 3 s. Replicas that are not Ready are skipped in step 4. Deploys use the same check, every 100 ms, to decide when green is Ready.
 
-## Deploy and version switch 🚧
+## Deploy and Version switch
 
 ![Blue-green version switch](docs/images/version-switch.svg)
 
-A deploy of an App that is already running (blue) to a new Version (green):
+`POST /apps/{host}/deploy` → `deploy::start` → `deploy::run` in its own task:
 
-1. **Pull** the image again and record its **digest** — the digest, not the tag, identifies the Version.
-2. **Start green** next to blue: `replicas` containers (default 1) on the `bridge` network, labelled with host, port and health path. The router reaches each one at `http://<container IP>:<container port>`, so the two Versions never clash. Container port and health path default to the image's `EXPOSE` and `/`.
-3. **Wait for Ready** — check every green Replica every 100 ms; all must be Ready within 60 s.
-   - Fails → blue keeps serving, green is removed, the deploy is recorded as failed, the Routing table is **not** touched.
-4. **Swap the Route** atomically to green.
-5. **Drain blue** — blue gets no new requests; the router counts **In-flight requests** per Replica. Blue is removed when its count reaches 0 or after 30 s; requests cut by the timeout count as **Failed requests**. Until M4, blue is removed after a fixed 5 s wait.
+| Step (SSE `step`) | What happens | On failure |
+|---|---|---|
+| `pulling` | Pull the image (≤ 300 s), read its **digest** and port (given, or the single `EXPOSE`) | Deployment `failed`, nothing else changed |
+| `starting` | Start `replicas` containers of the digest on `bridge`, with labels `minipaas.host`, `.port`, `.health_path` | Remove the green containers started so far |
+| `waiting_ready` | Every green Replica must answer the health check, polled every 100 ms, within 60 s | Remove green; blue keeps serving; Routes untouched |
+| `draining` | **Swap the Route** to green, then wait until blue has 0 In-flight requests, at most 30 s | — |
+| `succeeded` / `failed` | Remove blue, record the result in SQLite | — |
 
 Rules:
-- One Deployment at a time across all Apps (one global lock).
-- The deploy runs in its own task (`tokio::spawn`), so a client that disconnects does not stop it half-way.
-- Each Deployment is one row in SQLite: `running` → `succeeded` / `failed`. Rows still `running` at start-up become `failed` (`interrupted`).
-- `POST /apps/{host}/deploy` answers when the Deployment ends. With SSE (M6) it will return an id at once and push progress instead.
 
-## Control plane API and auth 🚧
+- **One Deployment at a time** across all Apps. A second request gets `409` at once (`try_lock_owned`); the lock is held by the deploy task, not by the HTTP request.
+- The deploy runs in its own task: a client that disconnects, or that got `202`, does not stop it.
+- `?wait=true` answers with the result when the Deployment ends (bench, CI); otherwise `202 {"id"}` at once and progress over `GET /events`.
+- Deployments still `running` when the process starts are marked `failed` / `interrupted`.
 
-- API key for CI and CLI (weeks 8–9): read from env `MINIPAAS_API_KEY` (the process refuses to start without it), sent as `Authorization: Bearer <key>`, compared in constant time. The key is never shipped in browser code.
-- One admin account, password hashed with `argon2`, browser session in an `HttpOnly` cookie (weeks 10–11).
+Algorithms in detail: [docs/algorithms.md](docs/algorithms.md).
+
+## Control plane API, auth and UI
+
+```
+axum Router (control/api.rs)
+├── /apps, /apps/{host}/deploy, /deployments, /events   ← require_auth: session cookie, else API key
+├── /login, /logout                                       ← public
+├── fallback → embedded UI (ui/dist)                      ← public; its data calls need a login
+└── log_request (every route; never logs headers)
+```
+
+- **API key** (`MINIPAAS_API_KEY`, required, ≥ 32 chars) for curl, CI and `bench.sh`: `Authorization: Bearer <key>`, constant-time compare.
+- **Admin password** for the browser: argon2id hash in `MINIPAAS_ADMIN_HASH`; login sets an `HttpOnly; SameSite=Strict` session cookie, 8 h, kept in memory.
+
+Details: [docs/api.md](docs/api.md), [docs/security.md](docs/security.md), [ADR 0004](docs/adr/0004-session-cookie-plus-api-key.md).
 
 ## Code map
 
-Only files that exist today. Paths are relative to `minipaas/`.
+Paths relative to `minipaas/`. Per-file detail: [docs/modules.md](docs/modules.md).
 
 | File | What it does |
 |---|---|
-| `src/main.rs` | Start-up (hard-coded routes, health checks, middleware), accept loop, `handle_request`; end-to-end test that routes by Host and swaps a Route at runtime |
-| `src/router/mod.rs` | `Router` (routing table), `Route` (Replicas + round-robin), `Backend` (one Replica) |
-| `src/router/proxy.rs` | Pooled HTTP client and `forward_request` (URI rewrite, hop-by-hop headers, `X-Forwarded-For`, `502`) |
-| `src/router/health.rs` | Periodic HTTP health checks |
-| `src/router/middleware/mod.rs` | `Middleware` trait and `MiddlewarePipeline` |
-| `src/router/middleware/logging.rs` | Per-request log lines with latency |
-| `src/router/middleware/headers.rs` | Add fixed request/response headers |
-| `examples/backend.rs` | Test app: answers with its name after 100–200 ms, so requests are always in flight during a switch |
-| `Dockerfile` | Packs `examples/backend.rs` as `testapp:<VERSION>` |
-| `../bench/` | vegeta load test and per-second report, see [docs/benchmarking.md](docs/benchmarking.md) |
+| `src/main.rs` | Start-up (env, `AppState`, health checks, middleware, both listeners, `recover`), `hash-password` sub-command, Router accept loop and `handle_request` |
+| `src/router/mod.rs` | `Router` (Routing table), `Route` (Replicas + round-robin), `Backend` (one Replica), `InFlight` guard |
+| `src/router/proxy.rs` | Pooled HTTP client, `forward_request` |
+| `src/router/health.rs` | Periodic health checks, `check_backend` |
+| `src/router/middleware/` | `Middleware` trait + pipeline; `logging.rs`, `headers.rs` |
+| `src/control/api.rs` | HTTP routes, `require_auth`, login/logout, SSE, UI serving, API log |
+| `src/control/auth.rs` | argon2 hash/verify, `Sessions`, cookie parsing |
+| `src/control/deploy.rs` | `AppState`, Deployment steps, draining, `recover` |
+| `src/control/docker.rs` | Docker calls: pull, start, list, remove, container URL |
+| `src/control/db.rs` | SQLite `deployments` table |
+| `build.rs` | Rebuild when `ui/dist` changes (the release binary embeds it) |
+| `ui/` | Admin UI (Vite + React + TS, TeamTrace theme) |
+| `examples/backend.rs`, `Dockerfile` | Test app (`testapp:vN`) that answers slowly, so requests are in flight during a switch |
+| `../bench/` | Load test and report ([docs/benchmarking.md](docs/benchmarking.md)) |
 
-Naming note: the code says `Backend` where the docs say **Replica**, and `Gateway` for the **Router** state. The docs' words are the ones to keep.
+Naming note: the code says `Backend` where the docs say **Replica**, and `Gateway` for the **Router**'s state. The docs' words are the ones to keep.
 
 ## Invariants
 
@@ -106,14 +122,16 @@ These must stay true; break one only with a new ADR.
 - A request sees either the old Route or the new one, never a mix.
 - The Routing table changes only after the new Version is **Ready**.
 - A failed deploy never affects the Version currently serving.
-- The router never strips a path prefix or rewrites the path.
-- The router never forwards hop-by-hop headers.
+- At most one Deployment runs at a time.
+- The router never strips a path prefix or rewrites the path, and never forwards hop-by-hop headers.
+- Secrets (API key, password, session token) never appear in logs or in the UI bundle.
 
 ## Limitations
 
-- Single node; if the process crashes, both router and control plane go down ([ADR 0001](docs/adr/0001-router-and-control-plane-in-one-process.md)).
+- Single node; if the process crashes, router and control plane both go down ([ADR 0001](docs/adr/0001-router-and-control-plane-in-one-process.md)).
 - Linux only: the router reaches containers by IP, which Docker Desktop (Mac/Windows) does not allow ([ADR 0002](docs/adr/0002-route-to-container-ip-on-bridge.md)).
 - Apps share Docker's `bridge` network and can reach each other by IP.
-- HTTP/1.1 only, no WebSocket or other protocol upgrades.
-- Requests longer than the 30 s drain window are cut during a version switch.
-- Out of scope: building images from source, private registries, automatic rollback after a switch, multi-tenant network isolation, path-prefix routing, multiple users.
+- HTTP/1.1 only, no TLS, no WebSocket or other protocol upgrades.
+- Requests longer than the 30 s drain window are cut during a Version switch.
+- Sessions live in memory: a restart logs the admin out. One admin account.
+- Out of scope: building images from source, private registries, automatic rollback after a switch, multi-tenant isolation, path-prefix routing, multiple users.
