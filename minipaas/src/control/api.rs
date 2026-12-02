@@ -21,6 +21,7 @@ pub fn app(state: Arc<AppState>) -> axum::Router {
         .route("/apps", get(list_apps))
         .route("/apps/{host}/deploy", post(deploy_handler))
         .route("/deployments", get(history))
+        .route("/deployments/{id}/events", get(deployment_events))
         .route("/events", get(events))
         // route_layer: only the routes above need auth
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth))
@@ -232,6 +233,16 @@ async fn history(State(s): State<Arc<AppState>>) -> Result<Json<Vec<Value>>, (St
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
+/// Recorded progress log of one Deployment (same objects as /events), oldest first
+async fn deployment_events(
+    State(s): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<Value>>, (StatusCode, String)> {
+    db::events(&s.db.lock().unwrap(), id)
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
 /// Live Deployment progress (Server-Sent Events), one JSON object per event
 async fn events(
     State(s): State<Arc<AppState>>,
@@ -240,4 +251,80 @@ async fn events(
     let stream = BroadcastStream::new(s.events.subscribe())
         .filter_map(|msg| async move { msg.ok().map(|json| Ok(Event::default().data(json))) });
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::SocketAddr;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// One HTTP/1.1 request over a fresh connection -> (status, body)
+    async fn call(addr: SocketAddr, method: &str, path: &str, key: Option<&str>) -> (u16, String) {
+        let body = if path == "/login" { r#"{"password":"x"}"# } else { r#"{"image":"x:1"}"# };
+        let auth = key.map(|k| format!("Authorization: Bearer {k}\r\n")).unwrap_or_default();
+        let req = format!(
+            "{method} {path} HTTP/1.1\r\nHost: t\r\n{auth}Content-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut res = String::new();
+        s.read_to_string(&mut res).await.unwrap();
+        let status = res[9..12].parse().unwrap();
+        (status, res.split_once("\r\n\r\n").unwrap().1.to_string())
+    }
+
+    /// Control plane on a random port, in-memory db; Docker is never called
+    async fn spawn(key: &str) -> (SocketAddr, Arc<AppState>) {
+        let state = Arc::new(AppState {
+            router: Arc::new(crate::router::Router::new()),
+            docker: bollard::Docker::connect_with_local_defaults().unwrap(), // lazy: no connect here
+            deploy_lock: Default::default(),
+            events: tokio::sync::broadcast::channel(16).0,
+            api_key: key.to_string(),
+            admin_hash: None,
+            sessions: Default::default(),
+            db: std::sync::Mutex::new(db::open(":memory:").unwrap()),
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(axum::serve(listener, app(state.clone())).into_future());
+        (addr, state)
+    }
+
+    #[tokio::test]
+    async fn auth_conflict_bad_host_and_recorded_log() {
+        let key = "k".repeat(32);
+        let (addr, s) = spawn(&key).await;
+
+        // no key / wrong key of the same length
+        assert_eq!(call(addr, "GET", "/deployments", None).await.0, 401);
+        assert_eq!(call(addr, "GET", "/deployments", Some(&"x".repeat(32))).await.0, 401);
+        assert_eq!(call(addr, "GET", "/deployments", Some(&key)).await.0, 200);
+
+        // login is off without MINIPAAS_ADMIN_HASH
+        assert_eq!(call(addr, "POST", "/login", None).await.0, 404);
+
+        // host goes into a Docker label filter: only a-z 0-9 . -
+        assert_eq!(call(addr, "POST", "/apps/a_b/deploy", Some(&key)).await.0, 400);
+
+        // a Deployment holds the lock -> the next one gets 409 at once, no queue
+        let held = s.deploy_lock.clone().try_lock_owned().unwrap();
+        assert_eq!(call(addr, "POST", "/apps/a.localhost/deploy", Some(&key)).await.0, 409);
+        drop(held);
+
+        // bug: the log lived only in SSE, a reload lost it. emit must record it, in order
+        let id = db::start(&s.db.lock().unwrap(), "a.localhost", "x:1", 1).unwrap();
+        s.emit(id, "a.localhost", "pulling", "x:1");
+        s.emit(id, "a.localhost", "failed", "boom");
+        let (status, body) = call(addr, "GET", &format!("/deployments/{id}/events"), Some(&key)).await;
+        assert_eq!(status, 200);
+        let log: Vec<Value> = serde_json::from_str(&body).unwrap();
+        let steps: Vec<&str> = log.iter().map(|e| e["step"].as_str().unwrap()).collect();
+        assert_eq!(steps, ["pulling", "failed"]);
+        assert_eq!(log[1]["detail"], "boom");
+        assert!(log[0]["at"].as_str().unwrap().ends_with('Z'));
+    }
 }

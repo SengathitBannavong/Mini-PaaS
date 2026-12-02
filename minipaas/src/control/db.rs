@@ -16,6 +16,13 @@ pub fn open(path: &str) -> rusqlite::Result<Connection> {
                    started_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
                    finished_at TEXT
                  );
+                 -- progress log of each Deployment, the same lines SSE sends
+                 CREATE TABLE IF NOT EXISTS events (
+                   deployment_id INTEGER NOT NULL REFERENCES deployments(id),
+                   at            TEXT NOT NULL,
+                   step          TEXT NOT NULL,
+                   detail        TEXT NOT NULL
+                 );
                  UPDATE deployments SET status = 'failed', error = 'interrupted',
                    finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
                  WHERE status = 'running';
@@ -65,6 +72,32 @@ pub fn finish(conn: &Connection, id: i64, error: Option<&str>) -> rusqlite::Resu
     Ok(())
 }
 
+pub fn add_event(conn: &Connection, id: i64, at: &str, step: &str, detail: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO events (deployment_id, at, step, detail) VALUES (?1, ?2, ?3, ?4)",
+        params![id, at, step, detail],
+    )?;
+    Ok(())
+}
+
+/// Progress log of one Deployment, oldest first, in the SSE event shape
+pub fn events(conn: &Connection, id: i64) -> rusqlite::Result<Vec<serde_json::Value>> {
+    let mut stmt = conn.prepare(
+        "SELECT e.at, e.step, e.detail, d.host FROM events e JOIN deployments d ON d.id = e.deployment_id
+         WHERE e.deployment_id = ?1 ORDER BY e.rowid",
+    )?;
+    let rows = stmt.query_map([id], |r| {
+        Ok(serde_json::json!({
+            "id": id,
+            "at": r.get::<_, String>(0)?,
+            "step": r.get::<_, String>(1)?,
+            "detail": r.get::<_, String>(2)?,
+            "host": r.get::<_, String>(3)?,
+        }))
+    })?;
+    rows.collect()
+}
+
 /// Newest Deployments first, for the UI
 pub fn recent(conn: &Connection, limit: u32) -> rusqlite::Result<Vec<serde_json::Value>> {
     let mut stmt = conn.prepare(
@@ -100,6 +133,12 @@ mod tests {
         let ok = start(&conn, "a.localhost", "img:v1", 1).unwrap();
         set_digest(&conn, ok, "img@sha256:1").unwrap();
         finish(&conn, ok, None).unwrap();
+        add_event(&conn, ok, "t1", "pulling", "img:v1").unwrap();
+        add_event(&conn, ok, "t2", "succeeded", "").unwrap();
+        let log = events(&conn, ok).unwrap();
+        assert_eq!(log.len(), 2);
+        assert_eq!(log[0]["step"], "pulling");
+        assert_eq!(log[1]["host"], "a.localhost");
         let cut = start(&conn, "a.localhost", "img:v2", 1).unwrap();
         drop(conn); // "crash" while `cut` is running
 

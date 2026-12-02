@@ -34,3 +34,6 @@ tr:last-child td { border-bottom: 0; }
 .log { margin-top: 4px; }
 .log td { padding: 8px; vertical-align: middle; }
 .log td.detail, .log td.tt-error { font: var(--text-mono); font-size: 12px; word-break: break-all; }
+.pick { cursor: pointer; }
+.pick:hover td { background: var(--secondary); }
+.picked td { background: var(--accent); }

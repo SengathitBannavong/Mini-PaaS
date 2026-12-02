@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { STEPS, mergeEvent, stepClasses, type Ev } from './progress.ts'
 
 type Replica = { url: string; ready: boolean }
 type App = { host: string; health_path: string; replicas: Replica[] }
@@ -6,10 +7,6 @@ type Deployment = {
   id: number; host: string; image: string; status: string
   error: string | null; started_at: string; finished_at: string | null
 }
-// at = when the browser got it (ms), for the time column
-type Ev = { id: number; host: string; step: string; detail: string; at: number }
-
-const STEPS = ['pulling', 'starting', 'waiting_ready', 'draining', 'succeeded']
 const STEP_LABEL: Record<string, string> = {
   pulling: 'Tải image', starting: 'Khởi chạy', waiting_ready: 'Chờ sẵn sàng',
   draining: 'Chuyển tải', succeeded: 'Hoàn tất', failed: 'Thất bại',
@@ -30,8 +27,16 @@ export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null)
   const [apps, setApps] = useState<App[]>([])
   const [history, setHistory] = useState<Deployment[]>([])
-  // events of the latest Deployment only
+  // progress log of ONE Deployment: the latest, or the one picked in the history table
   const [events, setEvents] = useState<Ev[]>([])
+
+  const show = useCallback(async (id: number) => {
+    const r = await fetch(`/deployments/${id}/events`)
+    if (!r.ok) return
+    const log: Ev[] = await r.json()
+    // keep live events that arrived while this was loading
+    setEvents((old) => (old[0]?.id === id && old.length > log.length ? old : log))
+  }, [])
 
   const refresh = useCallback(async () => {
     const [a, d] = await Promise.all([fetch('/apps'), fetch('/deployments')])
@@ -46,15 +51,17 @@ export default function App() {
   // live progress + keep Ready state fresh while logged in
   useEffect(() => {
     if (!authed) return
+    // after a reload: show the latest Deployment's log, then follow live
+    fetch('/deployments').then((r) => r.json()).then((rows: Deployment[]) => rows[0] && show(rows[0].id))
     const es = new EventSource('/events')
     es.onmessage = (m) => {
-      const ev: Ev = { ...JSON.parse(m.data), at: Date.now() }
-      setEvents((old) => (old[0]?.id === ev.id ? [...old, ev] : [ev]))
+      const ev: Ev = JSON.parse(m.data)
+      setEvents((old) => mergeEvent(old, ev))
       if (ev.step === 'succeeded' || ev.step === 'failed') refresh()
     }
     const t = setInterval(refresh, 5000)
     return () => { es.close(); clearInterval(t) }
-  }, [authed, refresh])
+  }, [authed, refresh, show])
 
   if (authed === null) return null
   if (!authed) return <Login onDone={refresh} />
@@ -76,7 +83,7 @@ export default function App() {
           <Progress events={events} />
         </div>
         <AppsTable apps={apps} />
-        <HistoryTable rows={history} />
+        <HistoryTable rows={history} selected={events[0]?.id} onSelect={show} />
       </div>
     </main>
   )
@@ -177,10 +184,7 @@ function Progress({ events }: { events: Ev[] }) {
       </section>
     )
   }
-  const failed = last.step === 'failed'
-  // the step that failed = the last step reached before 'failed'
-  const reached = failed ? events.at(-2)?.step : last.step
-  const at = STEPS.indexOf(reached ?? '')
+  const cls = stepClasses(events)
 
   return (
     <section className="tt-card" aria-live="polite">
@@ -189,12 +193,7 @@ function Progress({ events }: { events: Ev[] }) {
         <span className="tt-small">{last.host}</span>
       </div>
       <div className="steps">
-        {STEPS.map((s, i) => {
-          const cls = failed && i === at ? 'step--failed'
-            : i < at || (i === at && s === 'succeeded') ? 'step--done'
-            : i === at ? 'step--now' : ''
-          return <div key={s} className={`step ${cls}`}>{STEP_LABEL[s]}</div>
-        })}
+        {STEPS.map((s, i) => <div key={s} className={`step ${cls[i]}`}>{STEP_LABEL[s]}</div>)}
       </div>
       <table className="log">
         <thead><tr><th>Giờ</th><th>Bước</th><th>Chi tiết</th></tr></thead>
@@ -203,7 +202,7 @@ function Progress({ events }: { events: Ev[] }) {
             <tr key={i}>
               <td className="mono nowrap">
                 {new Date(e.at).toLocaleTimeString('vi-VN')}
-                <div className="tt-small">+{((e.at - events[0].at) / 1000).toFixed(1)} s</div>
+                <div className="tt-small">+{((Date.parse(e.at) - Date.parse(events[0].at)) / 1000).toFixed(1)} s</div>
               </td>
               <td><span className={`tt-badge nowrap ${STEP_BADGE[e.step] ?? 'tt-badge--outline'}`}>
                 {STEP_LABEL[e.step] ?? e.step}</span></td>
@@ -250,13 +249,21 @@ function AppsTable({ apps }: { apps: App[] }) {
   )
 }
 
-function HistoryTable({ rows }: { rows: Deployment[] }) {
+function HistoryTable({ rows, selected, onSelect }: {
+  rows: Deployment[]; selected?: number; onSelect: (id: number) => void
+}) {
   const time = (s: string) => new Date(s).toLocaleString('vi-VN')
-  const secs = (d: Deployment) =>
-    d.finished_at ? `${((Date.parse(d.finished_at) - Date.parse(d.started_at)) / 1000).toFixed(1)} s` : '…'
+  // still running: time so far (the table refreshes every 5 s)
+  const secs = (d: Deployment) => {
+    const s = ((d.finished_at ? Date.parse(d.finished_at) : Date.now()) - Date.parse(d.started_at)) / 1000
+    return `${s.toFixed(1)} s${d.finished_at ? '' : '…'}`
+  }
   return (
     <section className="tt-card">
-      <h2 className="tt-h3" style={{ marginBottom: 12 }}>Lịch sử triển khai</h2>
+      <div className="card-head">
+        <h2 className="tt-h3">Lịch sử triển khai</h2>
+        <span className="tt-small">Chọn một dòng để xem nhật ký</span>
+      </div>
       {rows.length === 0 ? (
         <div className="tt-empty"><strong>Chưa có lịch sử</strong></div>
       ) : (
@@ -265,7 +272,8 @@ function HistoryTable({ rows }: { rows: Deployment[] }) {
             <thead><tr><th>#</th><th>Host</th><th>Image</th><th>Trạng thái</th><th>Bắt đầu</th><th>Thời gian</th></tr></thead>
             <tbody>
               {rows.map((d) => (
-                <tr key={d.id}>
+                <tr key={d.id} className={`pick ${d.id === selected ? 'picked' : ''}`}
+                  onClick={() => onSelect(d.id)} title="Xem nhật ký của lần triển khai này">
                   <td className="mono">{d.id}</td>
                   <td>{d.host}</td>
                   <td className="mono">{d.image}{d.error && <div className="tt-error">{d.error}</div>}</td>

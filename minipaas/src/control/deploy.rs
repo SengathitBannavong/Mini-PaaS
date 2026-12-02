@@ -51,9 +51,13 @@ pub struct DeployRes {
 pub type Running = (i64, tokio::task::JoinHandle<Result<DeployRes, Error>>);
 
 impl AppState {
-    /// Tell SSE listeners how Deployment `id` is going (nobody listening is fine)
+    /// Record how Deployment `id` is going and tell SSE listeners (nobody listening is fine)
     pub fn emit(&self, id: i64, host: &str, step: &str, detail: &str) {
-        let msg = serde_json::json!({ "id": id, "host": host, "step": step, "detail": detail });
+        let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        if let Err(e) = db::add_event(&self.db.lock().unwrap(), id, &at, step, detail) {
+            eprintln!("  [deploy] record event of #{id}: {e}");
+        }
+        let msg = serde_json::json!({ "id": id, "host": host, "step": step, "detail": detail, "at": at });
         let _ = self.events.send(msg.to_string());
     }
 }
