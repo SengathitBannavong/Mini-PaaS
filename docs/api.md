@@ -20,6 +20,7 @@ Missing or wrong → `401` with an empty body. The session cookie is checked fir
 | `POST` | [`/apps/{host}/deploy`](#post-appshostdeploy) | 🔒 | Deploy an image for a host |
 | `GET` | [`/apps`](#get-apps) | 🔒 | Routing table: Apps and their Replicas |
 | `GET` | [`/deployments`](#get-deployments) | 🔒 | Last 50 Deployments |
+| `GET` | [`/deployments/{id}/events`](#get-deploymentsidevents) | 🔒 | Recorded progress log of one Deployment |
 | `GET` | [`/events`](#get-events) | 🔒 | Live Deployment progress (SSE) |
 | `POST` | [`/login`](#post-login) | — | Browser login with the admin password |
 | `POST` | [`/logout`](#post-logout) | — | End the browser session |
@@ -37,7 +38,7 @@ Start a Deployment: pull, start green, wait Ready, swap the Route, drain blue ([
 
 | Field | Type | Required | Default |
 |---|---|---|---|
-| `image` | string | yes | — must be pullable from a registry (the Version is its digest) |
+| `image` | string | yes | — must be pullable from a registry (the Version is its digest). No tag means `:latest` |
 | `port` | integer | no | the image's single `EXPOSE` port |
 | `health_path` | string | no | `/` |
 | `replicas` | integer 1–255 | no | `1` (`0` is treated as `1`) |
@@ -119,13 +120,26 @@ Last 50 Deployments, newest first.
 | `error` | `null` on success; `interrupted` if minipaas stopped during the Deployment |
 | `started_at`, `finished_at` | UTC ISO 8601; `finished_at` is `null` while running |
 
+## `GET /deployments/{id}/events`
+
+Every progress event of Deployment `id`, oldest first, in the same shape as [`/events`](#get-events). Kept in SQLite, so it survives a reload and a restart. Unknown id → `200 []`.
+
+```json
+[
+  {"id": 2, "host": "app.localhost", "step": "pulling", "detail": "traefik/whoami", "at": "2026-12-02T16:34:07.120Z"},
+  {"id": 2, "host": "app.localhost", "step": "failed", "detail": "not Ready within 60s: …", "at": "2026-12-02T16:35:10.301Z"}
+]
+```
+
 ## `GET /events`
 
 Server-Sent Events (`Content-Type: text/event-stream`). One `data:` line per event, a JSON object:
 
 ```
-data: {"id":1,"host":"app.localhost","step":"pulling","detail":"localhost:5000/testapp:v1"}
+data: {"id":1,"host":"app.localhost","step":"pulling","detail":"localhost:5000/testapp:v1","at":"2026-12-02T16:34:07.120Z"}
 ```
+
+`at` is the server time (UTC) the step started.
 
 | `step` | `detail` |
 |---|---|
@@ -137,7 +151,7 @@ data: {"id":1,"host":"app.localhost","step":"pulling","detail":"localhost:5000/t
 | `failed` | error message |
 
 - Every Deployment ends with exactly one `succeeded` or `failed`.
-- A listener gets only events sent after it connected; use `GET /deployments` for the past.
+- A listener gets only events sent after it connected; the past is in `GET /deployments/{id}/events`.
 - A keep-alive comment is sent every 15 s.
 
 ```sh

@@ -90,6 +90,7 @@ The control plane HTTP API (`axum`). Endpoint reference: [api.md](api.md).
 | `login`, `logout` | argon2 check on a blocking thread, set / clear the cookie |
 | `deploy_handler` | Validate host, `deploy::start`, `202` / `409` / result with `?wait=true` |
 | `history` | `GET /deployments`: last 50 rows |
+| `deployment_events` | `GET /deployments/{id}/events`: recorded log of one Deployment |
 | `events` | `GET /events`: SSE stream of the broadcast channel |
 | `Ui`, `ui` | `rust-embed` of `ui/dist`; unknown paths get `index.html`; `assets/*` cached for a year, the rest `no-cache` |
 | `log_request` | `[api] --> / <--` lines with status and latency; never logs headers |
@@ -109,7 +110,7 @@ The control plane HTTP API (`axum`). Endpoint reference: [api.md](api.md).
 | Item | Does |
 |---|---|
 | `AppState` | Shared by all handlers: `router`, `docker`, `deploy_lock`, `events` (broadcast, 256), `api_key`, `admin_hash`, `sessions`, `db` |
-| `AppState::emit` | Send one progress event to SSE listeners |
+| `AppState::emit` | Record one progress event in SQLite and send it to SSE listeners |
 | `DeployReq` / `DeployRes` | Request body / result with per-step timings and `cut` |
 | `start` | Take the deploy lock without waiting (`None` = busy), insert the DB row, spawn the task that runs, records and emits the result |
 | `run` | pull → start green → wait Ready → swap Route → drain blue → remove blue |
@@ -122,6 +123,7 @@ The control plane HTTP API (`axum`). Endpoint reference: [api.md](api.md).
 | Item | Does |
 |---|---|
 | `pull` | Pull (300 s limit), find the digest for this repo, choose the port (given, or the single `EXPOSE`) |
+| `with_tag` | `postgres` → `postgres:latest`: without a tag the Engine API would pull every tag |
 | `repo_of` | `localhost:5000/app:v1` → `localhost:5000/app` |
 | `start_replica` | Create + start a container from the digest with the three `minipaas.*` labels; optional CPU pinning (`MINIPAAS_REPLICA_CPUS`); return its bridge URL |
 | `replica_url`, `url_of` | `http://<bridge IP>:<port>` of a container |
@@ -136,6 +138,7 @@ The control plane HTTP API (`axum`). Endpoint reference: [api.md](api.md).
 | `open` | Create the `deployments` table if needed; mark rows still `running` as `failed` / `interrupted` |
 | `start`, `set_digest`, `finish` | Insert a `running` row; record the digest after pull; set `succeeded` or `failed` + error |
 | `recent(limit)` | Newest first, as JSON for `GET /deployments` |
+| `add_event`, `events(id)` | Append one progress event; read one Deployment's log |
 
 Schema:
 
@@ -149,11 +152,14 @@ Schema:
 | `error` | TEXT NULL | |
 | `started_at`, `finished_at` | TEXT | UTC, ISO 8601 with ms |
 
+`events`: `deployment_id` (→ `deployments.id`), `at`, `step`, `detail`: one row per progress event, the same lines SSE sends.
+
 ## `ui/` (admin UI)
 
 | File | Does |
 |---|---|
-| `src/App.tsx` | One file, five components: `Login`, `DeployForm`, `Progress` (step bar + event table), `AppsTable`, `HistoryTable`. On load calls `/apps`; `401` shows `Login`. While logged in: one `EventSource('/events')` and a refresh of `/apps` + `/deployments` every 5 s and after each finished Deployment |
+| `src/App.tsx` | One file, five components: `Login`, `DeployForm`, `Progress` (step bar + event table), `AppsTable`, `HistoryTable`. On load calls `/apps`; `401` shows `Login`. While logged in: shows the latest Deployment's recorded log, then follows `EventSource('/events')`; a click on a history row shows that Deployment's log. Refreshes `/apps` + `/deployments` every 5 s and after each finished Deployment |
+| `src/progress.ts` | Pure logic of the progress card: `mergeEvent`, `stepClasses`, `STEPS` (tested by `progress.test.ts`) |
 | `src/index.css` | Imports the theme, page layout, step bar and tables |
 | `src/theme/` | TeamTrace theme v0.1.0 (tokens, `tt-*` components, fonts) |
 | `vite.config.ts` | Dev server proxies the API paths to `127.0.0.1:3001` |
@@ -164,9 +170,11 @@ Schema:
 | Where | Covers |
 |---|---|
 | `main.rs` | Host routing and runtime swap, end to end |
+| `control/api.rs` | Over real HTTP, no Docker: 401 without / with a wrong key, `/login` 404 without hash, bad host 400, 409 while a Deployment runs, recorded log returned in order |
 | `router/mod.rs` | In-flight counting survives a Route swap; Host matching |
 | `control/auth.rs` | Hash/verify, sessions, cookie parsing |
-| `control/db.rs` | Records Deployments; `interrupted` on reopen |
-| `control/docker.rs` | `repo_of`; pull → start → reach by IP (`--ignored`, needs Docker) |
+| `control/db.rs` | Records Deployments and their events; `interrupted` on reopen |
+| `control/docker.rs` | `repo_of`, `with_tag`; pull → start → reach by IP (`--ignored`, needs Docker) |
+| `ui/src/progress.test.ts` | `mergeEvent` (no duplicates after a reload, a new Deployment replaces the log), `stepClasses` (running, succeeded, failed at the step reached). `npm test`, Node's built-in runner |
 
 Run them: [development.md](development.md#tests).

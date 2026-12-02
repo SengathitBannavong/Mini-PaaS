@@ -33,6 +33,14 @@ Start with the [project README](../README.md) (what it is, how to run it), then 
 | [0004](adr/0004-session-cookie-plus-api-key.md) | Browser session cookie + API key, no JWT |
 | [0005](adr/0005-async-deploy-sse-and-embedded-ui.md) | Async deploy with SSE progress; UI embedded in the binary |
 
+## Post-mortems
+
+Engineering record of bugs that were found and fixed: cause, fix, how it slipped through.
+
+| Date | Bug |
+|---|---|
+| 2026-12-02 | [A deploy of an untagged image pulls every tag of the repository](postmortems/2026-12-02-untagged-image-pulls-every-tag.md) (#39) |
+
 ## Keeping docs true
 
 - A change to behaviour updates the matching doc in the same commit.

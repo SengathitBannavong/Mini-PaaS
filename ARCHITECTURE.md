@@ -22,7 +22,7 @@ External pieces:
 | Piece | Used for |
 |---|---|
 | Docker Engine (via `bollard`) | Pull images, run and remove containers on the default `bridge` network. The Router reaches containers by IP, no published ports ([ADR 0002](docs/adr/0002-route-to-container-ip-on-bridge.md)). Container labels are the source of truth for what runs ([ADR 0003](docs/adr/0003-docker-labels-are-the-source-of-truth.md)) |
-| SQLite (`rusqlite`, bundled) | History of **Deployments** only: one `deployments` table |
+| SQLite (`rusqlite`, bundled) | History of **Deployments**: `deployments` (one row each) and `events` (their progress log) |
 | Admin UI (Vite + React + TypeScript) | Built to `minipaas/ui/dist`, embedded in the release binary, served by the control plane ([ADR 0005](docs/adr/0005-async-deploy-sse-and-embedded-ui.md)) |
 
 ## Request path (Router)

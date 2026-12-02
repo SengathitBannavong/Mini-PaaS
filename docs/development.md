@@ -71,11 +71,12 @@ Clean up the containers it made: `docker ps -aq --filter label=minipaas.host | x
 cd minipaas
 cargo test                     # unit + end-to-end router tests, no Docker needed
 cargo test -- --ignored        # also the Docker test (pulls traefik/whoami, needs network)
+cd ui && npm test              # UI logic (node --test, no framework)
 ```
 
 What each test covers: [modules.md § Tests](modules.md#tests). The full version-switch check is the demo: `temp/demo.sh --auto` (local only) or the benchmark.
 
-Add a test with every change to logic: one small `#[test]` next to the code it checks, the smallest thing that fails if the logic breaks.
+Add a test with every change to logic: one small `#[test]` next to the code it checks, the smallest thing that fails if the logic breaks. A bug fix gets a test that fails without the fix; a bug worth remembering also gets a post-mortem in `docs/postmortems/` (see [docs/README.md](README.md#post-mortems)).
 
 ## Lint and format
 

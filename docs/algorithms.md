@@ -78,6 +78,7 @@ record + emit succeeded / failed
 ```
 
 - **Version = digest.** The container is created from `repo@sha256:…`, not the tag, so the Version that runs is exactly the one recorded.
+- **Tag**: an image without tag or digest gets `:latest`; the Engine API would otherwise pull every tag of the repository.
 - **Port**: the one in the request, else the image's single `EXPOSE`; zero or several → error.
 - **Failure before the swap** never touches the Routing table or blue.
 - **Timings** (`pull_ms`, `start_ms`, `ready_ms`, `drain_ms`) are returned with `?wait=true` and logged; they explain the Route-effective time in the benchmark.
@@ -114,7 +115,8 @@ Bench controls (`MINIPAAS_DRAIN`): `none` removes blue right after the swap, `fi
 
 `AppState::emit`, `api::events`
 
-- One `tokio::sync::broadcast` channel, capacity 256 messages. Each event is a JSON string `{id, host, step, detail}`.
+- One `tokio::sync::broadcast` channel, capacity 256 messages. Each event is a JSON string `{id, host, step, detail, at}`.
+- `emit` first appends the event to the `events` table, then broadcasts it. The UI loads the recorded log (`GET /deployments/{id}/events`) after a reload and follows live events from there, skipping ones it already has (same `at` and `step`).
 - `emit` ignores "no listener", so deploys never wait for the UI.
 - Each `GET /events` subscribes and gets every event sent after it connected. A listener more than 256 events behind gets `Lagged`; the stream skips the missed events instead of closing.
 - `axum` sends a keep-alive comment every 15 s so proxies do not close an idle stream.
