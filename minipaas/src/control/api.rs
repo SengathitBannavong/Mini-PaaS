@@ -208,6 +208,9 @@ async fn deploy_handler(
     {
         return (StatusCode::BAD_REQUEST, format!("bad host {host:?}")).into_response();
     }
+    if let Err(e) = deploy::env_list(&req.env) {
+        return (StatusCode::BAD_REQUEST, e).into_response();
+    }
 
     let (id, handle) = match deploy::start(s, host, req) {
         Ok(Some(running)) => running,
@@ -262,6 +265,10 @@ mod tests {
     /// One HTTP/1.1 request over a fresh connection -> (status, body)
     async fn call(addr: SocketAddr, method: &str, path: &str, key: Option<&str>) -> (u16, String) {
         let body = if path == "/login" { r#"{"password":"x"}"# } else { r#"{"image":"x:1"}"# };
+        send(addr, method, path, key, body).await
+    }
+
+    async fn send(addr: SocketAddr, method: &str, path: &str, key: Option<&str>, body: &str) -> (u16, String) {
         let auth = key.map(|k| format!("Authorization: Bearer {k}\r\n")).unwrap_or_default();
         let req = format!(
             "{method} {path} HTTP/1.1\r\nHost: t\r\n{auth}Content-Type: application/json\r\n\
@@ -309,6 +316,9 @@ mod tests {
 
         // host goes into a Docker label filter: only a-z 0-9 . -
         assert_eq!(call(addr, "POST", "/apps/a_b/deploy", Some(&key)).await.0, 400);
+        // env names go to Docker as KEY=VALUE: a bad name is refused before anything starts
+        let bad_env = r#"{"image":"x:1","env":{"A-B":"1"}}"#;
+        assert_eq!(send(addr, "POST", "/apps/a.localhost/deploy", Some(&key), bad_env).await, (400, "bad env name \"A-B\"".into()));
 
         // a Deployment holds the lock -> the next one gets 409 at once, no queue
         let held = s.deploy_lock.clone().try_lock_owned().unwrap();

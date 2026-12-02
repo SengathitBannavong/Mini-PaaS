@@ -86,9 +86,11 @@ pub async fn start_replica(
     host: &str,
     health_path: &str,
     spec: &Spec,
+    env: &[String],
 ) -> Result<Replica, Error> {
     let body = ContainerCreateBody {
         image: Some(spec.digest.clone()),
+        env: (!env.is_empty()).then(|| env.to_vec()),
         // labels are the source of truth for running Replicas (ADR 0003)
         labels: Some(HashMap::from([
             ("minipaas.host".to_string(), host.to_string()),
@@ -180,7 +182,7 @@ mod tests {
         assert!(spec.digest.contains("@sha256:"));
         assert_eq!(spec.port, 80); // from EXPOSE
 
-        let r = start_replica(&docker, "t.localhost", "/", &spec)
+        let r = start_replica(&docker, "t.localhost", "/", &spec, &[])
             .await
             .unwrap();
         let b = crate::router::Backend::new(&r.url);

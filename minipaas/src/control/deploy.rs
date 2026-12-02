@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -33,6 +33,20 @@ pub struct DeployReq {
     pub port: Option<u16>,
     pub health_path: Option<String>,
     pub replicas: Option<u8>,
+    /// Environment of every Replica. Often holds secrets: never stored, logged or sent over SSE
+    pub env: Option<BTreeMap<String, String>>,
+}
+
+/// {"KEY": "v"} -> ["KEY=v"] for Docker. Names: letter or _, then letters, digits, _
+pub fn env_list(env: &Option<BTreeMap<String, String>>) -> Result<Vec<String>, String> {
+    let Some(env) = env else { return Ok(Vec::new()) };
+    env.iter()
+        .map(|(k, v)| {
+            let ok = k.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if ok { Ok(format!("{k}={v}")) } else { Err(format!("bad env name {k:?}")) }
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -96,6 +110,7 @@ async fn run(s: &AppState, id: i64, host: &str, req: DeployReq) -> Result<Deploy
     let host = host.to_string();
     let health_path = req.health_path.unwrap_or_else(|| "/".to_string());
     let n = req.replicas.unwrap_or(1).max(1);
+    let env = env_list(&req.env)?;
     let t = Instant::now();
 
     // blue = what runs now (listed before green exists)
@@ -114,7 +129,7 @@ async fn run(s: &AppState, id: i64, host: &str, req: DeployReq) -> Result<Deploy
 
     let mut green: Vec<Replica> = Vec::new();
     for _ in 0..n {
-        match docker::start_replica(&s.docker, &host, &health_path, &spec).await {
+        match docker::start_replica(&s.docker, &host, &health_path, &spec, &env).await {
             Ok(r) => green.push(r),
             Err(e) => {
                 remove_all(&s.docker, green.iter().map(|r| r.id.as_str())).await;
@@ -267,6 +282,26 @@ async fn remove_all(docker: &Docker, ids: impl Iterator<Item = &str>) {
     for id in ids {
         if let Err(e) = docker::remove(docker, id).await {
             eprintln!("  [deploy] remove {id}: {e}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_list_formats_and_rejects_bad_names() {
+        let env = |pairs: &[(&str, &str)]| {
+            Some(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
+        };
+        assert_eq!(env_list(&None), Ok(vec![]));
+        assert_eq!(
+            env_list(&env(&[("POSTGRES_PASSWORD", "a=b c"), ("_X1", "")])),
+            Ok(vec!["POSTGRES_PASSWORD=a=b c".to_string(), "_X1=".to_string()])
+        );
+        for bad in ["", "1X", "A-B", "A B", "A=B"] {
+            assert!(env_list(&env(&[(bad, "v")])).is_err(), "{bad:?} must be rejected");
         }
     }
 }

@@ -1,4 +1,4 @@
-// Pure logic of the progress card, kept out of App.tsx so `npm test` can check it.
+// Pure UI logic (progress card, deploy form), kept out of App.tsx so `npm test` can check it.
 
 // at = server time (ISO 8601) the step started
 export type Ev = { id: number; host: string; step: string; detail: string; at: string }
@@ -22,4 +22,30 @@ export function stepClasses(events: Ev[]): string[] {
     failed && i === at ? 'step--failed'
       : i < at || (i === at && s === 'succeeded') ? 'step--done'
       : i === at ? 'step--now' : '')
+}
+
+/** Id of the Deployment still running, if any: the history says so, or the live log is mid-way.
+ *  The API runs one at a time (409), so the deploy button is off while this is set. */
+export function runningId(history: { id: number; status: string }[], events: Ev[]): number | undefined {
+  const last = events.at(-1)
+  return history.find((d) => d.status === 'running')?.id
+    ?? (last && last.step !== 'succeeded' && last.step !== 'failed' ? last.id : undefined)
+}
+
+/** Deploy form env box -> {"KEY": "value"}. One KEY=VALUE per line; blank lines and # comments skipped.
+ *  The value is everything after the first '=' (it may contain '=' and spaces). */
+export function parseEnv(text: string): { env: Record<string, string> } | { error: string } {
+  const env: Record<string, string> = {}
+  const lines = text.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, '')
+    if (!line.trim() || line.trim().startsWith('#')) continue
+    const eq = line.indexOf('=')
+    const key = eq > 0 ? line.slice(0, eq).trim() : ''
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+      return { error: `Biến môi trường, dòng ${i + 1}: cần dạng TÊN=giá trị (tên gồm chữ, số, _)` }
+    }
+    env[key] = line.slice(eq + 1)
+  }
+  return { env }
 }

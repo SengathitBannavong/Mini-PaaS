@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { STEPS, mergeEvent, stepClasses, type Ev } from './progress.ts'
+import { STEPS, mergeEvent, parseEnv, runningId, stepClasses, type Ev } from './progress.ts'
 
 type Replica = { url: string; ready: boolean }
 type App = { host: string; health_path: string; replicas: Replica[] }
@@ -63,6 +63,8 @@ export default function App() {
     return () => { es.close(); clearInterval(t) }
   }, [authed, refresh, show])
 
+  const running = runningId(history, events)
+
   if (authed === null) return null
   if (!authed) return <Login onDone={refresh} />
 
@@ -79,7 +81,7 @@ export default function App() {
       </div>
       <div className="stack">
         <div className="grid2">
-          <DeployForm onStarted={refresh} />
+          <DeployForm onStarted={refresh} running={running} />
           <Progress events={events} />
         </div>
         <AppsTable apps={apps} />
@@ -120,20 +122,28 @@ function Login({ onDone }: { onDone: () => void }) {
   )
 }
 
-function DeployForm({ onStarted }: { onStarted: () => void }) {
+function DeployForm({ onStarted, running }: { onStarted: () => void; running?: number }) {
+  const [sending, setSending] = useState(false)
   const [host, setHost] = useState('')
   const [image, setImage] = useState('')
   const [replicas, setReplicas] = useState(1)
   const [health, setHealth] = useState('/')
+  const [envText, setEnvText] = useState('')
   const [error, setError] = useState('')
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setError('')
+    const parsed = parseEnv(envText)
+    if ('error' in parsed) return setError(parsed.error)
+    const env = Object.keys(parsed.env).length ? parsed.env : undefined
+    setSending(true)
     const r = await fetch(`/apps/${encodeURIComponent(host.trim())}/deploy`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: image.trim(), replicas, health_path: health }),
-    })
+      body: JSON.stringify({ image: image.trim(), replicas, health_path: health, env }),
+    }).catch(() => null) // minipaas down: show an error, don't leave the button stuck
+    setSending(false)
+    if (!r) return setError('Không kết nối được minipaas. Kiểm tra nó còn chạy rồi thử lại.')
     if (r.status === 202) return onStarted()
     setError(r.status === 409
       ? 'Đang có một lần triển khai khác. Chờ nó xong rồi thử lại.'
@@ -165,8 +175,20 @@ function DeployForm({ onStarted }: { onStarted: () => void }) {
             onChange={(e) => setHealth(e.target.value)} />
         </div>
       </div>
-      {error && <span className="tt-error" role="alert">{error}</span>}
-      <button className="tt-btn" style={{ justifyContent: 'center' }}>Triển khai</button>
+      <div className="tt-field">
+        <label className="tt-label" htmlFor="env">Biến môi trường <span className="tt-small">(không bắt buộc)</span></label>
+        <textarea className="tt-input mono" id="env" rows={3} spellCheck={false} autoComplete="off"
+          placeholder={'POSTGRES_PASSWORD=...\nDB_NAME=app'}
+          value={envText} onChange={(e) => setEnvText(e.target.value)} />
+        <span className="tt-small">Mỗi dòng một biến TÊN=giá trị. minipaas không lưu giá trị: lần triển khai sau cần gửi lại.</span>
+      </div>
+      {error && !running && <span className="tt-error" role="alert">{error}</span>}
+      <button className="tt-btn" style={{ justifyContent: 'center' }} disabled={sending || running !== undefined}>
+        {running !== undefined ? `Đang triển khai #${running}…` : sending ? 'Đang gửi…' : 'Triển khai'}
+      </button>
+      {running !== undefined && (
+        <span className="tt-small">Mỗi lần chỉ chạy một lần triển khai. Nút sẽ bật lại khi #{running} xong.</span>
+      )}
     </form>
   )
 }

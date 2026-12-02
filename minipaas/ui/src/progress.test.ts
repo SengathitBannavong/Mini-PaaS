@@ -1,7 +1,7 @@
 // node --test (npm test): no test framework needed
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mergeEvent, stepClasses, type Ev } from './progress.ts'
+import { mergeEvent, parseEnv, runningId, stepClasses, type Ev } from './progress.ts'
 
 const ev = (id: number, step: string, at: string): Ev => ({ id, host: 'a.localhost', step, detail: '', at })
 
@@ -26,4 +26,24 @@ test('stepClasses: running, succeeded, failed at the step reached', () => {
   assert.deepEqual(stepClasses(pullFailed), ['step--failed', '', '', '', ''])
 
   assert.deepEqual(stepClasses([]), ['', '', '', '', ''])
+})
+
+test('runningId: from history, or from a live log that has not ended', () => {
+  const done = [ev(1, 'pulling', 't1'), ev(1, 'succeeded', 't2')]
+  assert.equal(runningId([{ id: 1, status: 'succeeded' }], done), undefined)
+  assert.equal(runningId([{ id: 2, status: 'running' }, { id: 1, status: 'failed' }], []), 2)
+  // just after 202: the live log is ahead of the history refresh
+  assert.equal(runningId([{ id: 1, status: 'succeeded' }], [ev(2, 'pulling', 't3')]), 2)
+})
+
+test('parseEnv: KEY=VALUE lines, value keeps = and spaces, bad lines name their number', () => {
+  assert.deepEqual(parseEnv(''), { env: {} })
+  assert.deepEqual(
+    parseEnv('POSTGRES_PASSWORD=a=b c\r\n\n# comment\n DB_NAME =app\nEMPTY='),
+    { env: { POSTGRES_PASSWORD: 'a=b c', DB_NAME: 'app', EMPTY: '' } },
+  )
+  for (const bad of ['NOEQUALS', '=v', '1X=v', 'A-B=v']) {
+    assert.ok('error' in parseEnv(`OK=1\n${bad}`), bad)
+    assert.match((parseEnv(`OK=1\n${bad}`) as { error: string }).error, /dòng 2/)
+  }
 })
