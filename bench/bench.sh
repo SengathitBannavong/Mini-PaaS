@@ -90,7 +90,7 @@ mine_up() {
 }
 
 mine_switch() {
-    SWITCH_INFO=$(curl -sf -X POST "http://127.0.0.1:3001/apps/$HOST/deploy" \
+    SWITCH_INFO=$(curl -sf -X POST "http://127.0.0.1:3001/apps/$HOST/deploy?wait=true" \
         -H "Authorization: Bearer $MINIPAAS_API_KEY" -H 'Content-Type: application/json' \
         -d "{\"image\":\"$REGISTRY/testapp:$1\"}")
 }
