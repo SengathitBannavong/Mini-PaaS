@@ -65,6 +65,27 @@ pub fn finish(conn: &Connection, id: i64, error: Option<&str>) -> rusqlite::Resu
     Ok(())
 }
 
+/// Newest Deployments first, for the UI
+pub fn recent(conn: &Connection, limit: u32) -> rusqlite::Result<Vec<serde_json::Value>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, host, image, digest, status, error, started_at, finished_at
+         FROM deployments ORDER BY id DESC LIMIT ?1",
+    )?;
+    let rows = stmt.query_map([limit], |r| {
+        Ok(serde_json::json!({
+            "id": r.get::<_, i64>(0)?,
+            "host": r.get::<_, String>(1)?,
+            "image": r.get::<_, String>(2)?,
+            "digest": r.get::<_, Option<String>>(3)?,
+            "status": r.get::<_, String>(4)?,
+            "error": r.get::<_, Option<String>>(5)?,
+            "started_at": r.get::<_, String>(6)?,
+            "finished_at": r.get::<_, Option<String>>(7)?,
+        }))
+    })?;
+    rows.collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

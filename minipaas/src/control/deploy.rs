@@ -15,10 +15,12 @@ use crate::router::{Backend, Route, Router, health};
 pub struct AppState {
     pub router: Arc<Router>,
     pub docker: Docker,
-    /// one Deployment at a time across all Apps
-    pub deploy_lock: tokio::sync::Mutex<()>,
+    /// one Deployment at a time across all Apps (a second one gets 409)
+    pub deploy_lock: Arc<tokio::sync::Mutex<()>>,
+    /// progress of Deployments as Json lines, streamed to the UI over SSE
+    pub events: tokio::sync::broadcast::Sender<String>,
     pub api_key: String,
-    /// argon2 PHC string of the admin password, None = browser login disable
+    /// argon2 PHC string of the admin password, None = browser login disabled
     pub admin_hash: Option<String>,
     pub sessions: crate::control::auth::Sessions,
     /// std Mutex: lock only for one query, never across an .await
@@ -46,22 +48,43 @@ pub struct DeployRes {
     pub cut: usize,
 }
 
-/// One Deployment, recorded in SQLite from start to end
-pub async fn deploy(s: Arc<AppState>, host: String, req: DeployReq) -> Result<DeployRes, Error> {
-    // global lock, per-host locks if parallel deploys matter
-    let _guard = s.deploy_lock.lock().await;
+pub type Running = (i64, tokio::task::JoinHandle<Result<DeployRes, Error>>);
+
+impl AppState {
+    /// Tell SSE listeners how Deployment `id` is going (nobody listening is fine)
+    pub fn emit(&self, id: i64, host: &str, step: &str, detail: &str) {
+        let msg = serde_json::json!({ "id": id, "host": host, "step": step, "detail": detail });
+        let _ = self.events.send(msg.to_string());
+    }
+}
+
+/// Start a Deployment in its own task and return its id at once.
+/// None = another Deployment is running (the API answers 409).
+pub fn start(s: Arc<AppState>, host: String, req: DeployReq) -> Result<Option<Running>, Error> {
+    let Ok(guard) = s.deploy_lock.clone().try_lock_owned() else {
+        return Ok(None);
+    };
     let id = db::start(
         &s.db.lock().unwrap(),
         &host,
         &req.image,
         req.replicas.unwrap_or(1),
     )?;
-    let res = run(&s, id, &host, req).await;
-    let err = res.as_ref().err().map(|e| e.to_string());
-    if let Err(e) = db::finish(&s.db.lock().unwrap(), id, err.as_deref()) {
-        eprintln!("  [deploy] record finish of #{id}: {e}");
-    }
-    res
+    // own task: a client that disconnects must not stop a deploy half-way
+    let handle = tokio::spawn(async move {
+        let _guard = guard; // held until this Deployment ends
+        let res = run(&s, id, &host, req).await;
+        let err = res.as_ref().err().map(|e| e.to_string());
+        if let Err(e) = db::finish(&s.db.lock().unwrap(), id, err.as_deref()) {
+            eprintln!("  [deploy] record finish of #{id}: {e}");
+        }
+        match &err {
+            None => s.emit(id, &host, "succeeded", ""),
+            Some(e) => s.emit(id, &host, "failed", e),
+        }
+        res
+    });
+    Ok(Some((id, handle)))
 }
 
 /// pull -> start green -> wait Ready -> swap Route -> drain blue (<= 30s) -> remove blue
@@ -78,10 +101,12 @@ async fn run(s: &AppState, id: i64, host: &str, req: DeployReq) -> Result<Deploy
         .filter_map(|c| c.id)
         .collect();
 
+    s.emit(id, &host, "pulling", &req.image);
     let spec = docker::pull(&s.docker, &req.image, req.port).await?;
     db::set_digest(&s.db.lock().unwrap(), id, &spec.digest)?;
     let pull_ms = t.elapsed().as_millis();
     let t = Instant::now();
+    s.emit(id, &host, "starting", &spec.digest);
 
     let mut green: Vec<Replica> = Vec::new();
     for _ in 0..n {
@@ -98,6 +123,7 @@ async fn run(s: &AppState, id: i64, host: &str, req: DeployReq) -> Result<Deploy
     let t = Instant::now();
 
     let urls: Vec<&str> = green.iter().map(|r| r.url.as_str()).collect();
+    s.emit(id, &host, "waiting_ready", &urls.join(", "));
     if !wait_ready(&urls, &health_path).await {
         remove_all(&s.docker, green.iter().map(|r| r.id.as_str())).await;
         return Err(format!("not Ready within 60s: GET {health_path} on {urls:?}").into());
@@ -107,6 +133,7 @@ async fn run(s: &AppState, id: i64, host: &str, req: DeployReq) -> Result<Deploy
     // blue's Route as requests see it now: its Replicas carry the In-flight counters
     let old_routes = s.router.find_route(&host);
     s.router.set_route(&host, &health_path, urls.clone()); // Swap here
+    s.emit(id, &host, "draining", "traffic is on the new Version");
     let t = Instant::now();
     let cut = match old_routes {
         // bench controls

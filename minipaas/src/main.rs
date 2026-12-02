@@ -45,7 +45,8 @@ async fn main() -> Result<(), control::docker::Error> {
     let state = Arc::new(AppState {
         router: router.clone(),
         docker: bollard::Docker::connect_with_local_defaults()?,
-        deploy_lock: tokio::sync::Mutex::new(()),
+        deploy_lock: Default::default(),
+        events: tokio::sync::broadcast::channel(256).0,
         api_key,
         admin_hash: std::env::var("MINIPAAS_ADMIN_HASH").ok(),
         sessions: Default::default(),
