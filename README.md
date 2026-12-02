@@ -100,9 +100,9 @@ Main goals (from the [proposal](docs/proposal.md#3-goals)):
 - [x] **[M2](https://github.com/SengathitBannavong/Mini-PaaS/milestone/2)** — Control plane deploys an app from a Docker image and registers its route automatically
 - [x] **[M3](https://github.com/SengathitBannavong/Mini-PaaS/milestone/3)** — Active HTTP health checks and load balancing (round-robin) across Replicas
 - [x] **[M4](https://github.com/SengathitBannavong/Mini-PaaS/milestone/4)** — Zero-downtime blue-green deploy with connection draining
-- [ ] **[M5](https://github.com/SengathitBannavong/Mini-PaaS/milestone/5)** — Measure the version switch under load: failed requests, p99 latency, time until the route takes effect; compare with Nginx and Traefik
+- [x] **[M5](https://github.com/SengathitBannavong/Mini-PaaS/milestone/5)** — Measure the version switch under load: failed requests, p99 latency, time until the route takes effect; compare with Nginx and Traefik
 - [ ] **[M6](https://github.com/SengathitBannavong/Mini-PaaS/milestone/6)** — Web admin UI: create, deploy and watch apps; live version-switch progress over SSE
-- [ ] **[M7](https://github.com/SengathitBannavong/Mini-PaaS/milestone/7)** — Minimal auth for the control plane: browser session cookie + API key for CI
+- [x] **[M7](https://github.com/SengathitBannavong/Mini-PaaS/milestone/7)** — Minimal auth for the control plane: browser session cookie + API key for CI
 
 Stretch goals ([milestone](https://github.com/SengathitBannavong/Mini-PaaS/milestone/9)):
 
