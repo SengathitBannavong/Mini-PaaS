@@ -24,6 +24,7 @@ pub struct Spec {
 
 /// Pull `image` again and read its digest and port (`port` given, or the single `EXPOSE`)
 pub async fn pull(docker: &Docker, image: &str, port: Option<u16>) -> Result<Spec, Error> {
+    let image = &with_tag(image);
     let opts = CreateImageOptionsBuilder::default()
         .from_image(image)
         .build();
@@ -59,6 +60,15 @@ pub async fn pull(docker: &Docker, image: &str, port: Option<u16>) -> Result<Spe
         }
     };
     Ok(Spec { digest, port })
+}
+
+/// "postgres" -> "postgres:latest". Without a tag the Engine API pulls *every* tag of the repo.
+fn with_tag(image: &str) -> String {
+    if image.contains('@') || repo_of(image) != image {
+        image.to_string()
+    } else {
+        format!("{image}:latest")
+    }
 }
 
 /// "localhost:5000/app:v1" -> "localhost:5000/app" (keeps a registry port, drops tag or digest)
@@ -195,5 +205,14 @@ mod tests {
         assert_eq!(repo_of("localhost:5000/testapp"), "localhost:5000/testapp");
         assert_eq!(repo_of("traefik/whoami@sha256:abc"), "traefik/whoami");
         assert_eq!(repo_of("nginx"), "nginx");
+    }
+
+    #[test]
+    fn with_tag_adds_latest_only_when_no_tag_or_digest() {
+        assert_eq!(with_tag("postgres"), "postgres:latest");
+        assert_eq!(with_tag("localhost:5000/app"), "localhost:5000/app:latest");
+        assert_eq!(with_tag("postgres:17"), "postgres:17");
+        assert_eq!(with_tag("localhost:5000/app:v1"), "localhost:5000/app:v1");
+        assert_eq!(with_tag("traefik/whoami@sha256:abc"), "traefik/whoami@sha256:abc");
     }
 }
