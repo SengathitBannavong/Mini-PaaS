@@ -111,7 +111,8 @@ The control plane HTTP API (`axum`). Endpoint reference: [api.md](api.md).
 |---|---|
 | `AppState` | Shared by all handlers: `router`, `docker`, `deploy_lock`, `events` (broadcast, 256), `api_key`, `admin_hash`, `sessions`, `db` |
 | `AppState::emit` | Record one progress event in SQLite and send it to SSE listeners |
-| `DeployReq` / `DeployRes` | Request body / result with per-step timings and `cut` |
+| `DeployReq` / `DeployRes` | Request body (`image`, `port`, `health_path`, `replicas`, `env`) / result with per-step timings and `cut` |
+| `env_list` | `{"NAME": "v"}` → `["NAME=v"]`, rejects bad names |
 | `start` | Take the deploy lock without waiting (`None` = busy), insert the DB row, spawn the task that runs, records and emits the result |
 | `run` | pull → start green → wait Ready → swap Route → drain blue → remove blue |
 | `drain` | Poll blue's In-flight count every 50 ms until 0 or the limit |
@@ -125,7 +126,7 @@ The control plane HTTP API (`axum`). Endpoint reference: [api.md](api.md).
 | `pull` | Pull (300 s limit), find the digest for this repo, choose the port (given, or the single `EXPOSE`) |
 | `with_tag` | `postgres` → `postgres:latest`: without a tag the Engine API would pull every tag |
 | `repo_of` | `localhost:5000/app:v1` → `localhost:5000/app` |
-| `start_replica` | Create + start a container from the digest with the three `minipaas.*` labels; optional CPU pinning (`MINIPAAS_REPLICA_CPUS`); return its bridge URL |
+| `start_replica` | Create + start a container from the digest with the three `minipaas.*` labels and the request's env; optional CPU pinning (`MINIPAAS_REPLICA_CPUS`); return its bridge URL |
 | `replica_url`, `url_of` | `http://<bridge IP>:<port>` of a container |
 | `list` | Containers with the `minipaas.host` label (all, or one host), stopped ones included |
 | `remove` | Force-remove a container |
@@ -159,7 +160,7 @@ Schema:
 | File | Does |
 |---|---|
 | `src/App.tsx` | One file, five components: `Login`, `DeployForm`, `Progress` (step bar + event table), `AppsTable`, `HistoryTable`. On load calls `/apps`; `401` shows `Login`. While logged in: shows the latest Deployment's recorded log, then follows `EventSource('/events')`; a click on a history row shows that Deployment's log. Refreshes `/apps` + `/deployments` every 5 s and after each finished Deployment |
-| `src/progress.ts` | Pure logic of the progress card: `mergeEvent`, `stepClasses`, `STEPS` (tested by `progress.test.ts`) |
+| `src/progress.ts` | Pure UI logic: `mergeEvent`, `stepClasses`, `STEPS`, `runningId`, `parseEnv` (tested by `progress.test.ts`) |
 | `src/index.css` | Imports the theme, page layout, step bar and tables |
 | `src/theme/` | TeamTrace theme v0.1.0 (tokens, `tt-*` components, fonts) |
 | `vite.config.ts` | Dev server proxies the API paths to `127.0.0.1:3001` |
@@ -170,11 +171,12 @@ Schema:
 | Where | Covers |
 |---|---|
 | `main.rs` | Host routing and runtime swap, end to end |
-| `control/api.rs` | Over real HTTP, no Docker: 401 without / with a wrong key, `/login` 404 without hash, bad host 400, 409 while a Deployment runs, recorded log returned in order |
+| `control/api.rs` | Over real HTTP, no Docker: 401 without / with a wrong key, `/login` 404 without hash, bad host 400, bad env name 400, 409 while a Deployment runs, recorded log returned in order |
+| `control/deploy.rs` | `env_list` formats `NAME=value` and rejects bad names |
 | `router/mod.rs` | In-flight counting survives a Route swap; Host matching |
 | `control/auth.rs` | Hash/verify, sessions, cookie parsing |
 | `control/db.rs` | Records Deployments and their events; `interrupted` on reopen |
 | `control/docker.rs` | `repo_of`, `with_tag`; pull → start → reach by IP (`--ignored`, needs Docker) |
-| `ui/src/progress.test.ts` | `mergeEvent` (no duplicates after a reload, a new Deployment replaces the log), `stepClasses` (running, succeeded, failed at the step reached). `npm test`, Node's built-in runner |
+| `ui/src/progress.test.ts` | `mergeEvent` (no duplicates after a reload, a new Deployment replaces the log), `stepClasses`, `runningId` (deploy button off while one runs), `parseEnv` (env box). `npm test`, Node's built-in runner |
 
 Run them: [development.md](development.md#tests).

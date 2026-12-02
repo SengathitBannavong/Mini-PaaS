@@ -80,6 +80,7 @@ record + emit succeeded / failed
 - **Version = digest.** The container is created from `repo@sha256:…`, not the tag, so the Version that runs is exactly the one recorded.
 - **Tag**: an image without tag or digest gets `:latest`; the Engine API would otherwise pull every tag of the repository.
 - **Port**: the one in the request, else the image's single `EXPOSE`; zero or several → error.
+- **Env**: the request's `env` is given to every green Replica; it is not copied from blue, so a deploy without it starts the new Version without it.
 - **Failure before the swap** never touches the Routing table or blue.
 - **Timings** (`pull_ms`, `start_ms`, `ready_ms`, `drain_ms`) are returned with `?wait=true` and logged; they explain the Route-effective time in the benchmark.
 

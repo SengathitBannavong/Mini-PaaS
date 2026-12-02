@@ -86,6 +86,7 @@ Deploy request body:
 | `port` | no | the image's single `EXPOSE` port |
 | `health_path` | no | `/` |
 | `replicas` | no | `1` |
+| `env` | no | none — `{"NAME":"value"}` for every Replica; not stored, send it on every deploy |
 
 A deploy that does not become Ready within 60 s is rolled back: the running Version keeps serving and the new containers are removed. Deploy history is kept in SQLite (`minipaas.db`, or the path in `MINIPAAS_DB`) and shown in the UI:
 

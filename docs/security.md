@@ -58,9 +58,20 @@ Why both, and why not JWT: [ADR 0004](adr/0004-session-cookie-plus-api-key.md).
 | `Path=/`, `Max-Age=28800` | whole API, 8 h |
 | no `Secure` | there is no HTTPS yet; add `; Secure` in `login()` when TLS exists |
 
+## Environment variables of Apps
+
+The deploy request may carry `env` (often passwords, tokens, database URLs).
+
+- Passed straight to Docker as `NAME=value` for every Replica.
+- **Never stored by minipaas**: not in SQLite, not in the API log, not in SSE events, not in `/deployments`. Checked by deploying `TOP_SECRET=…` and searching the log and the database.
+- Still visible to anyone who can run `docker inspect` on the host: that is where Docker keeps it. Whoever has Docker access already controls the host.
+- Not remembered between deploys: a new Version without `env` starts without it. If the App needs it to answer its health check, the deploy fails at `waiting_ready` and the running Version keeps serving.
+- The admin UI shows the values in plain text while typing.
+
 ## Input checks
 
 - `host` in the deploy path: lower-cased, only `a-z 0-9 . -`. It goes into a Docker label filter and the Routing table, so nothing else is allowed.
+- `env` names: letter or `_`, then letters, digits, `_` (`deploy::env_list`); anything else → `400` before any container starts.
 - JSON bodies are parsed into typed structs; anything else is rejected by `axum` (`400` / `415` / `422`).
 - Images are run by digest; there is no shell anywhere in the deploy path.
 

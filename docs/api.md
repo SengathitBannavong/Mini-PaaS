@@ -42,6 +42,7 @@ Start a Deployment: pull, start green, wait Ready, swap the Route, drain blue ([
 | `port` | integer | no | the image's single `EXPOSE` port |
 | `health_path` | string | no | `/` |
 | `replicas` | integer 1–255 | no | `1` (`0` is treated as `1`) |
+| `env` | object `{"NAME": "value"}` | no | none. Set in every Replica. Names: letter or `_`, then letters, digits, `_`. Not stored: send it again on the next deploy ([security](security.md#environment-variables-of-apps)) |
 
 **Responses:**
 
@@ -49,7 +50,7 @@ Start a Deployment: pull, start green, wait Ready, swap the Route, drain blue ([
 |---|---|---|
 | `202 Accepted` | started (no `wait`) | `{"id": 7}`: follow it on `/events` |
 | `200 OK` | `wait=true`, succeeded | `DeployRes`, below |
-| `400 Bad Request` | bad host, or body is not valid JSON | text |
+| `400 Bad Request` | bad host, bad env name (`bad env name "A-B"`), or body is not valid JSON | text |
 | `401 Unauthorized` | no valid session or key | empty |
 | `409 Conflict` | another Deployment is running | `another deploy is running` |
 | `415 Unsupported Media Type` | missing `Content-Type: application/json` | text |
@@ -73,6 +74,10 @@ Start a Deployment: pull, start green, wait Ready, swap the Route, drain blue ([
 curl -X POST "http://127.0.0.1:3001/apps/app.localhost/deploy?wait=true" \
      -H "Authorization: Bearer $MINIPAAS_API_KEY" -H 'Content-Type: application/json' \
      -d '{"image":"traefik/whoami:latest","replicas":2}'
+
+curl -X POST "http://127.0.0.1:3001/apps/app.localhost/deploy" \
+     -H "Authorization: Bearer $MINIPAAS_API_KEY" -H 'Content-Type: application/json' \
+     -d '{"image":"myorg/api:1.4","env":{"DATABASE_URL":"postgres://…","LOG_LEVEL":"info"}}'
 ```
 
 ## `GET /apps`
