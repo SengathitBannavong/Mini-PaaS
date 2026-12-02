@@ -1,0 +1,283 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+
+type Replica = { url: string; ready: boolean }
+type App = { host: string; health_path: string; replicas: Replica[] }
+type Deployment = {
+  id: number; host: string; image: string; status: string
+  error: string | null; started_at: string; finished_at: string | null
+}
+// at = when the browser got it (ms), for the time column
+type Ev = { id: number; host: string; step: string; detail: string; at: number }
+
+const STEPS = ['pulling', 'starting', 'waiting_ready', 'draining', 'succeeded']
+const STEP_LABEL: Record<string, string> = {
+  pulling: 'Tải image', starting: 'Khởi chạy', waiting_ready: 'Chờ sẵn sàng',
+  draining: 'Chuyển tải', succeeded: 'Hoàn tất', failed: 'Thất bại',
+}
+const STEP_BADGE: Record<string, string> = {
+  succeeded: 'tt-badge--success', failed: 'tt-badge--danger',
+}
+// image@sha256:5ef76186c617…  (full digest stays in the tooltip)
+const shortDigest = (s: string) => s.replace(/(sha256:[0-9a-f]{12})[0-9a-f]+/, '$1…')
+const STATUS: Record<string, [string, string]> = {
+  succeeded: ['Thành công', 'tt-badge--success'],
+  failed: ['Thất bại', 'tt-badge--danger'],
+  running: ['Đang chạy', 'tt-badge--info'],
+}
+
+export default function App() {
+  // null = not known yet (first /apps call decides)
+  const [authed, setAuthed] = useState<boolean | null>(null)
+  const [apps, setApps] = useState<App[]>([])
+  const [history, setHistory] = useState<Deployment[]>([])
+  // events of the latest Deployment only
+  const [events, setEvents] = useState<Ev[]>([])
+
+  const refresh = useCallback(async () => {
+    const [a, d] = await Promise.all([fetch('/apps'), fetch('/deployments')])
+    if (a.status === 401 || d.status === 401) return setAuthed(false)
+    setApps(await a.json())
+    setHistory(await d.json())
+    setAuthed(true)
+  }, [])
+
+  useEffect(() => { refresh() }, [refresh])
+
+  // live progress + keep Ready state fresh while logged in
+  useEffect(() => {
+    if (!authed) return
+    const es = new EventSource('/events')
+    es.onmessage = (m) => {
+      const ev: Ev = { ...JSON.parse(m.data), at: Date.now() }
+      setEvents((old) => (old[0]?.id === ev.id ? [...old, ev] : [ev]))
+      if (ev.step === 'succeeded' || ev.step === 'failed') refresh()
+    }
+    const t = setInterval(refresh, 5000)
+    return () => { es.close(); clearInterval(t) }
+  }, [authed, refresh])
+
+  if (authed === null) return null
+  if (!authed) return <Login onDone={refresh} />
+
+  const logout = async () => {
+    await fetch('/logout', { method: 'POST' })
+    setAuthed(false)
+  }
+
+  return (
+    <main className="tt-main">
+      <div className="top">
+        <h1 className="tt-h1">minipaas<span style={{ color: 'var(--primary)' }}>.</span></h1>
+        <button className="tt-btn tt-btn--outline" onClick={logout}>Đăng xuất</button>
+      </div>
+      <div className="stack">
+        <div className="grid2">
+          <DeployForm onStarted={refresh} />
+          <Progress events={events} />
+        </div>
+        <AppsTable apps={apps} />
+        <HistoryTable rows={history} />
+      </div>
+    </main>
+  )
+}
+
+function Login({ onDone }: { onDone: () => void }) {
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const r = await fetch('/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    })
+    if (r.ok) return onDone()
+    setError(r.status === 404
+      ? 'Đăng nhập trình duyệt chưa bật. Đặt MINIPAAS_ADMIN_HASH rồi khởi động lại minipaas.'
+      : 'Sai mật khẩu. Kiểm tra lại rồi thử lần nữa.')
+  }
+
+  return (
+    <form className="tt-card login form" onSubmit={submit}>
+      <h1 className="tt-h2">minipaas<span style={{ color: 'var(--primary)' }}>.</span></h1>
+      <div className="tt-field">
+        <label className="tt-label" htmlFor="pw">Mật khẩu quản trị</label>
+        <input className="tt-input" id="pw" type="password" autoFocus value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          aria-invalid={!!error} aria-describedby="pw-err" />
+        {error && <span className="tt-error" id="pw-err">{error}</span>}
+      </div>
+      <button className="tt-btn" style={{ justifyContent: 'center' }}>Đăng nhập</button>
+    </form>
+  )
+}
+
+function DeployForm({ onStarted }: { onStarted: () => void }) {
+  const [host, setHost] = useState('')
+  const [image, setImage] = useState('')
+  const [replicas, setReplicas] = useState(1)
+  const [health, setHealth] = useState('/')
+  const [error, setError] = useState('')
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setError('')
+    const r = await fetch(`/apps/${encodeURIComponent(host.trim())}/deploy`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: image.trim(), replicas, health_path: health }),
+    })
+    if (r.status === 202) return onStarted()
+    setError(r.status === 409
+      ? 'Đang có một lần triển khai khác. Chờ nó xong rồi thử lại.'
+      : `${r.status}: ${await r.text()}`)
+  }
+
+  return (
+    <form className="tt-card form" onSubmit={submit}>
+      <h2 className="tt-h3">Triển khai</h2>
+      <div className="tt-field">
+        <label className="tt-label" htmlFor="host">Host</label>
+        <input className="tt-input" id="host" required placeholder="app.localhost"
+          value={host} onChange={(e) => setHost(e.target.value)} />
+      </div>
+      <div className="tt-field">
+        <label className="tt-label" htmlFor="image">Image</label>
+        <input className="tt-input mono" id="image" required placeholder="traefik/whoami:latest"
+          value={image} onChange={(e) => setImage(e.target.value)} />
+      </div>
+      <div className="form-row">
+        <div className="tt-field">
+          <label className="tt-label" htmlFor="rep">Replicas</label>
+          <input className="tt-input" id="rep" type="number" min={1} max={10}
+            value={replicas} onChange={(e) => setReplicas(Number(e.target.value))} />
+        </div>
+        <div className="tt-field">
+          <label className="tt-label" htmlFor="hp">Health path</label>
+          <input className="tt-input mono" id="hp" value={health}
+            onChange={(e) => setHealth(e.target.value)} />
+        </div>
+      </div>
+      {error && <span className="tt-error" role="alert">{error}</span>}
+      <button className="tt-btn" style={{ justifyContent: 'center' }}>Triển khai</button>
+    </form>
+  )
+}
+
+function Progress({ events }: { events: Ev[] }) {
+  const last = events.at(-1)
+  if (!last) {
+    return (
+      <section className="tt-card">
+        <h2 className="tt-h3">Tiến trình</h2>
+        <div className="tt-empty" style={{ marginTop: 16 }}>
+          <strong>Chưa có lần triển khai nào đang chạy</strong>
+          <span>Các bước sẽ hiện ở đây theo thời gian thực.</span>
+        </div>
+      </section>
+    )
+  }
+  const failed = last.step === 'failed'
+  // the step that failed = the last step reached before 'failed'
+  const reached = failed ? events.at(-2)?.step : last.step
+  const at = STEPS.indexOf(reached ?? '')
+
+  return (
+    <section className="tt-card" aria-live="polite">
+      <div className="card-head">
+        <h2 className="tt-h3">Tiến trình #{last.id}</h2>
+        <span className="tt-small">{last.host}</span>
+      </div>
+      <div className="steps">
+        {STEPS.map((s, i) => {
+          const cls = failed && i === at ? 'step--failed'
+            : i < at || (i === at && s === 'succeeded') ? 'step--done'
+            : i === at ? 'step--now' : ''
+          return <div key={s} className={`step ${cls}`}>{STEP_LABEL[s]}</div>
+        })}
+      </div>
+      <table className="log">
+        <thead><tr><th>Giờ</th><th>Bước</th><th>Chi tiết</th></tr></thead>
+        <tbody>
+          {events.map((e, i) => (
+            <tr key={i}>
+              <td className="mono nowrap">
+                {new Date(e.at).toLocaleTimeString('vi-VN')}
+                <div className="tt-small">+{((e.at - events[0].at) / 1000).toFixed(1)} s</div>
+              </td>
+              <td><span className={`tt-badge nowrap ${STEP_BADGE[e.step] ?? 'tt-badge--outline'}`}>
+                {STEP_LABEL[e.step] ?? e.step}</span></td>
+              <td className={e.step === 'failed' ? 'tt-error' : 'detail'} title={e.detail}>
+                {shortDigest(e.detail) || '—'}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  )
+}
+
+function AppsTable({ apps }: { apps: App[] }) {
+  return (
+    <section className="tt-card">
+      <h2 className="tt-h3" style={{ marginBottom: 12 }}>Ứng dụng</h2>
+      {apps.length === 0 ? (
+        <div className="tt-empty"><strong>Chưa có ứng dụng</strong><span>Triển khai một image để bắt đầu.</span></div>
+      ) : (
+        <div className="tt-scroll-x">
+          <table>
+            <thead><tr><th>Host</th><th>Health path</th><th>Replicas</th></tr></thead>
+            <tbody>
+              {apps.map((a) => (
+                <tr key={a.host}>
+                  <td><strong>{a.host}</strong></td>
+                  <td className="mono">{a.health_path}</td>
+                  <td className="row">
+                    {a.replicas.map((r) => (
+                      <span key={r.url} className={`tt-badge ${r.ready ? 'tt-badge--success' : 'tt-badge--warning'}`}>
+                        <span className="mono">{r.url.replace('http://', '')}</span>&nbsp;·&nbsp;{r.ready ? 'Ready' : 'Chưa sẵn sàng'}
+                      </span>
+                    ))}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function HistoryTable({ rows }: { rows: Deployment[] }) {
+  const time = (s: string) => new Date(s).toLocaleString('vi-VN')
+  const secs = (d: Deployment) =>
+    d.finished_at ? `${((Date.parse(d.finished_at) - Date.parse(d.started_at)) / 1000).toFixed(1)} s` : '…'
+  return (
+    <section className="tt-card">
+      <h2 className="tt-h3" style={{ marginBottom: 12 }}>Lịch sử triển khai</h2>
+      {rows.length === 0 ? (
+        <div className="tt-empty"><strong>Chưa có lịch sử</strong></div>
+      ) : (
+        <div className="tt-scroll-x">
+          <table>
+            <thead><tr><th>#</th><th>Host</th><th>Image</th><th>Trạng thái</th><th>Bắt đầu</th><th>Thời gian</th></tr></thead>
+            <tbody>
+              {rows.map((d) => (
+                <tr key={d.id}>
+                  <td className="mono">{d.id}</td>
+                  <td>{d.host}</td>
+                  <td className="mono">{d.image}{d.error && <div className="tt-error">{d.error}</div>}</td>
+                  <td><span className={`tt-badge nowrap ${STATUS[d.status]?.[1] ?? ''}`}>{STATUS[d.status]?.[0] ?? d.status}</span></td>
+                  <td className="nowrap">{time(d.started_at)}</td>
+                  <td className="mono nowrap">{secs(d)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}

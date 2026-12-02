@@ -1,0 +1,108 @@
+/* TeamTrace theme · components (.tt-*) — for projects without shadcn/ui.
+   With shadcn/ui use its components; only .tt-indicator, .tt-notice, .tt-sync are extra. */
+.tt-page { margin: 0; background: var(--background); color: var(--foreground); font: var(--text-body); }
+.tt-h1 { font: var(--text-h1); margin: 0; }
+.tt-h2 { font: var(--text-h2); margin: 0; }
+.tt-h3 { font: var(--text-h3); margin: 0; }
+.tt-small { font: var(--text-small); color: var(--muted-foreground); }
+.tt-mono { font: var(--text-mono); }
+
+/* button: primary · outline · secondary · destructive · link */
+.tt-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 16px;
+  border: 1px solid transparent; border-radius: var(--radius-md); font: 500 14px/20px var(--font-sans);
+  cursor: pointer; background: var(--primary); color: var(--primary-foreground); }
+.tt-btn:hover { background: var(--primary-hover); }
+.tt-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.tt-btn--outline { background: var(--card); color: var(--foreground); border-color: var(--border); }
+.tt-btn--outline:hover { background: var(--secondary); }
+.tt-btn--secondary { background: var(--secondary); color: var(--foreground); }
+.tt-btn--secondary:hover { background: var(--border); }
+.tt-btn--destructive { background: var(--destructive); color: var(--destructive-foreground); }
+.tt-btn--destructive:hover { background: var(--danger-fg); }
+.tt-btn--link { background: none; color: var(--primary); padding: 0; }
+.tt-btn--link:hover { background: none; text-decoration: underline; }
+.tt-btn:disabled { background: var(--secondary); color: var(--muted-foreground); border-color: transparent; cursor: not-allowed; }
+@media (pointer: coarse) { .tt-btn { min-height: var(--touch-min); } }
+
+/* field + error message (say the cause and what to do next) */
+.tt-field { display: grid; gap: 6px; }
+.tt-label { font: 500 14px/20px var(--font-sans); }
+.tt-input { min-height: 40px; padding: 0 12px; border: 1px solid var(--input); border-radius: var(--radius-md);
+  background: var(--card); color: var(--foreground); font: var(--text-body); }
+.tt-input:focus { outline: 2px solid var(--ring); outline-offset: -1px; }
+.tt-input[aria-invalid="true"] { border-color: var(--destructive); }
+.tt-error { font: var(--text-small); color: var(--danger-fg); }
+
+/* badge */
+.tt-badge { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: var(--radius-full);
+  font: 500 12px/18px var(--font-sans); background: var(--secondary); color: var(--secondary-foreground); border: 1px solid transparent; }
+.tt-badge--outline { background: var(--card); border-color: var(--border); }
+.tt-badge--info    { background: var(--primary-50); color: var(--info-fg); border-color: var(--primary-200); }
+.tt-badge--warning { background: var(--warning-bg); color: var(--warning-fg); }
+.tt-badge--pending { background: var(--warning-bg); color: var(--warning-fg); border: 1px dashed var(--warning); }
+.tt-badge--danger  { background: var(--danger-bg); color: var(--danger-fg); }
+.tt-badge--success { background: var(--success-bg); color: var(--success-fg); }
+.tt-badge--alert   { background: var(--alert-bg); color: var(--alert-fg); }
+.tt-badge--purple  { background: var(--purple-bg); color: var(--purple-fg); }
+.tt-badge--gone    { text-decoration: line-through; color: var(--muted-foreground); }
+
+/* workflow status pill */
+.tt-status { display: inline-block; padding: 2px 10px; border-radius: var(--radius-full); font: 500 12px/18px var(--font-sans); }
+.tt-status--todo     { background: var(--secondary); color: var(--secondary-foreground); }
+.tt-status--progress { background: var(--info-bg); color: var(--info-fg); }
+.tt-status--review   { background: var(--purple-bg); color: var(--purple-fg); }
+.tt-status--done     { background: #DCFCE7; color: var(--success-fg); }
+
+/* card + stat card */
+.tt-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow-sm); }
+.tt-stat__label { font: var(--text-small); font-size: 14px; color: var(--secondary-foreground); }
+.tt-stat__value { font: 700 30px/36px var(--font-sans); }
+.tt-stat__value--warning { color: var(--warning); }
+.tt-stat__hint { font: var(--text-small); color: var(--muted-foreground); }
+
+/* task card (kanban) */
+.tt-task { display: grid; gap: 8px; }
+.tt-task__head { display: flex; justify-content: space-between; font: var(--text-small); color: var(--muted-foreground); }
+.tt-task__title { font: var(--text-h3); }
+.tt-task__meta { display: flex; justify-content: space-between; align-items: center; color: var(--secondary-foreground); }
+.tt-task__overdue { color: var(--danger-fg); }
+.tt-avatar { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--border); font: 600 10px/1 var(--font-sans); color: var(--foreground); margin-right: 6px; }
+
+/* indicator bullet bar: --value and --threshold on a 0..--max scale
+   <div class="tt-indicator" style="--value:.42; --threshold:.5; --target:1; --max:2"> */
+.tt-indicator { --max: 2; position: relative; height: 14px; background: var(--chart-track); border-radius: 3px; }
+.tt-indicator::before { content: ""; position: absolute; inset: 0 auto 0 0; border-radius: 3px;
+  width: calc(min(var(--value), var(--max)) / var(--max) * 100%); background: var(--chart-1); }
+.tt-indicator--below::before { background: var(--chart-2); }
+.tt-indicator::after { content: ""; position: absolute; top: -3px; bottom: -3px; width: 0;
+  left: calc(var(--target, 1) / var(--max) * 100%); border-left: 2px solid var(--foreground); }
+.tt-indicator__k { position: absolute; top: -3px; bottom: -3px; left: calc(var(--threshold) / var(--max) * 100%);
+  border-left: 1px dashed var(--muted-foreground); }
+
+/* AI / advisory notice: not dismissible, right under the page title */
+.tt-notice { display: flex; gap: 10px; padding: 12px 16px; border: 1px solid var(--primary-200);
+  border-radius: var(--radius-md); background: var(--primary-50); color: var(--primary-900); }
+.tt-notice strong { font-weight: 600; }
+
+/* sync / data freshness line */
+.tt-sync { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: var(--radius-md);
+  border: 1px solid var(--success-border); background: var(--success-bg); color: var(--success-fg); font-size: 14px; }
+.tt-sync::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--success); }
+.tt-sync--error { border-color: var(--alert-border); background: var(--alert-bg); color: var(--alert-fg); }
+.tt-sync--error::before { background: var(--alert); }
+
+/* dialog, empty state, toast */
+.tt-dialog { background: var(--card); border-radius: var(--radius); padding: 24px; box-shadow: var(--shadow-lg); max-width: 480px; }
+.tt-dialog__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.tt-empty { display: grid; justify-items: center; gap: 8px; padding: 24px; text-align: center;
+  border: 1px dashed var(--border); border-radius: var(--radius); color: var(--secondary-foreground); }
+.tt-toast { display: flex; justify-content: space-between; gap: 16px; padding: 12px 16px;
+  border-radius: var(--radius-md); background: var(--foreground); color: var(--card); }
+.tt-toast a { color: var(--primary-200); }
+
+/* app layout */
+.tt-shell { display: grid; grid-template-columns: var(--sidebar-width) 1fr; min-height: 100vh; }
+.tt-main { width: 100%; max-width: var(--content-max); margin: 0 auto; padding: var(--gutter); box-sizing: border-box; }
+.tt-scroll-x { overflow-x: auto; } /* wide tables scroll inside, never the page */
+@media (max-width: 768px) { .tt-shell { grid-template-columns: 1fr; } }

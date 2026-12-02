@@ -1,0 +1,36 @@
+/* TeamTrace theme (copied from ~/design/teamtrace-theme v0.1.0) + page layout */
+@import "./theme/fonts.css";
+@import "./theme/tokens.css";
+@import "./theme/components.css";
+
+body { margin: 0; background: var(--background); color: var(--foreground); font: var(--text-body); }
+h1, h2, h3, p { margin: 0; }
+
+.top { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--gutter); }
+.stack { display: grid; gap: var(--gutter); }
+.stack > *, .grid2 > * { min-width: 0; } /* wide tables scroll inside the card, not the page */
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: var(--gutter); }
+.card-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 16px; }
+.form { display: grid; gap: 12px; }
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.login { max-width: 380px; margin: 15vh auto 0; }
+
+/* step bar: one cell per Deployment step */
+.steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 8px 0 12px; }
+.step { padding: 8px 6px; border-radius: var(--radius-md); text-align: center; font: 500 12px/16px var(--font-sans);
+  background: var(--secondary); color: var(--muted-foreground); }
+.step--done { background: var(--success-bg); color: var(--success-fg); }
+.step--now { background: var(--info-bg); color: var(--info-fg); }
+.step--failed { background: var(--danger-bg); color: var(--danger-fg); }
+.detail { font: var(--text-mono); color: var(--secondary-foreground); word-break: break-all; }
+
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font: 500 12px/16px var(--font-sans); color: var(--muted-foreground); padding: 8px; border-bottom: 1px solid var(--border); }
+td { padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+.mono { font: var(--text-mono); }
+.nowrap { white-space: nowrap; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; }
+.log { margin-top: 4px; }
+.log td { padding: 8px; vertical-align: middle; }
+.log td.detail, .log td.tt-error { font: var(--text-mono); font-size: 12px; word-break: break-all; }
