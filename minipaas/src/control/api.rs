@@ -7,20 +7,24 @@ use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use bollard::plugin::{ContainerSummary, ContainerSummaryStateEnum};
 use futures_util::{Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::control::auth::{self, COOKIE};
-use crate::control::db;
 use crate::control::deploy::{self, AppState, DeployReq};
+use crate::control::{db, docker};
 
 pub fn app(state: Arc<AppState>) -> axum::Router {
     axum::Router::new()
         .route("/apps", get(list_apps))
+        .route("/apps/{host}", get(get_app).delete(delete_app))
         .route("/apps/{host}/deploy", post(deploy_handler))
         .route("/deployments", get(history))
+        .route("/deployments/{id}", get(get_deployment))
+        .route("/deployments/{id}/logs", get(deployment_logs))
         .route("/deployments/{id}/events", get(deployment_events))
         .route("/events", get(events))
         // route_layer: only the routes above need auth
@@ -72,22 +76,109 @@ async fn require_auth(
     }
 }
 
-/// Routing table as JSON: host, health path, replicas and whether each is Ready
+/// Every App: its Route (Replicas + Ready), the serving Version, env names, last Deployment
 async fn list_apps(State(s): State<Arc<AppState>>) -> Json<Value> {
-    let apps: Vec<Value> = s
-        .router
-        .all_routes()
+    // Docker down: still show the Routes, without Version details
+    let cs = docker::list(&s.docker, None).await.unwrap_or_default();
+    Json(
+        s.router
+            .all_routes()
+            .iter()
+            .map(|r| app_json(&s, r, &cs))
+            .collect(),
+    )
+}
+
+/// One App, 404 if it has no Route
+async fn get_app(State(s): State<Arc<AppState>>, Path(host): Path<String>) -> Response {
+    let host = host.to_ascii_lowercase();
+    let Some(r) = s.router.find_route(&host) else {
+        return (StatusCode::NOT_FOUND, "no such app").into_response();
+    };
+    let cs = docker::list(&s.docker, Some(&host))
+        .await
+        .unwrap_or_default();
+    Json(app_json(&s, &r, &cs)).into_response()
+}
+
+fn app_json(s: &AppState, r: &crate::router::Route, cs: &[ContainerSummary]) -> Value {
+    let mine: Vec<ContainerSummary> = cs
         .iter()
-        .map(|r| {
-            let replicas: Vec<Value> = r
-                .get_backends()
-                .iter()
-                .map(|b| json!({ "url": b.url, "ready": b.healthy }))
-                .collect();
-            json!({ "host": r.host, "health_path": r.health_path, "replicas": replicas })
-        })
+        .filter(|c| deploy::label(c, "minipaas.host").as_deref() == Some(r.host.as_str()))
+        .cloned()
         .collect();
-    Json(Value::Array(apps))
+    let c = deploy::serving(&mine);
+    let replicas: Vec<Value> = r
+        .get_backends()
+        .iter()
+        .map(|b| json!({ "url": b.url, "ready": b.healthy }))
+        .collect();
+    let db = s.db.lock().unwrap();
+    json!({
+        "host": r.host,
+        "health_path": r.health_path,
+        "replicas": replicas,
+        "port": c.and_then(|c| deploy::label(c, "minipaas.port")).and_then(|p| p.parse::<u16>().ok()),
+        "env_keys": c.map(deploy::env_keys).unwrap_or_default(),
+        "current": db::current(&db, &r.host).ok().flatten(),
+        "last": db::recent(&db, 1, Some(&r.host)).ok().and_then(|v| v.into_iter().next()),
+    })
+}
+
+/// Remove an App: its Route, then all its containers. Requests in flight on it are cut.
+async fn delete_app(State(s): State<Arc<AppState>>, Path(host): Path<String>) -> Response {
+    let host = host.to_ascii_lowercase();
+    if !valid_host(&host) {
+        return (StatusCode::BAD_REQUEST, format!("bad host {host:?}")).into_response();
+    }
+    // a Deployment would recreate what we remove
+    let Ok(_guard) = s.deploy_lock.try_lock() else {
+        return (StatusCode::CONFLICT, "a deploy is running").into_response();
+    };
+    let cs = match docker::list(&s.docker, Some(&host)).await {
+        Ok(cs) => cs,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    let route = s.router.remove_route(&host);
+    if route.is_none() && cs.is_empty() {
+        return (StatusCode::NOT_FOUND, "no such app").into_response();
+    }
+    for id in cs.iter().filter_map(|c| c.id.as_deref()) {
+        if let Err(e) = docker::remove(&s.docker, id).await {
+            return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        }
+    }
+    println!("  [apps] removed {host} ({} containers)", cs.len());
+    // keep it in the history; not sent over SSE (a live `removed` step would read as a running deploy)
+    let db = s.db.lock().unwrap();
+    let cur = db::current(&db, &host).ok().flatten();
+    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let running = cs
+        .iter()
+        .filter(|c| c.state == Some(ContainerSummaryStateEnum::RUNNING))
+        .count();
+    if let Err(e) = db::removed(
+        &db,
+        &host,
+        cur.as_ref()
+            .and_then(|d| d["image"].as_str())
+            .unwrap_or("-"),
+        cur.as_ref().and_then(|d| d["digest"].as_str()),
+        running,
+        &at,
+        &format!("containers removed: {}", cs.len()),
+    ) {
+        eprintln!("  [apps] record removal of {host}: {e}");
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// Host goes into a Docker label filter and the Routing table: keep it a plain domain name
+fn valid_host(host: &str) -> bool {
+    !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
 }
 
 #[derive(Deserialize)]
@@ -200,15 +291,10 @@ async fn deploy_handler(
     Json(req): Json<DeployReq>,
 ) -> Response {
     let host = host.to_ascii_lowercase();
-    // host goes into a Docker label filter and the Routing table: keep it a plain domain name
-    if host.is_empty()
-        || !host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
-    {
+    if !valid_host(&host) {
         return (StatusCode::BAD_REQUEST, format!("bad host {host:?}")).into_response();
     }
-    if let Err(e) = deploy::env_list(&req.env) {
+    if let Err(e) = deploy::check_env(&req.env) {
         return (StatusCode::BAD_REQUEST, e).into_response();
     }
 
@@ -229,11 +315,69 @@ async fn deploy_handler(
     }
 }
 
-/// Last 50 Deployments, newest first
-async fn history(State(s): State<Arc<AppState>>) -> Result<Json<Vec<Value>>, (StatusCode, String)> {
-    db::recent(&s.db.lock().unwrap(), 50)
+#[derive(Deserialize)]
+struct HistoryQuery {
+    host: Option<String>,
+}
+
+/// Last 50 Deployments, newest first; `?host=` = only that App's
+async fn history(
+    State(s): State<Arc<AppState>>,
+    Query(q): Query<HistoryQuery>,
+) -> Result<Json<Vec<Value>>, (StatusCode, String)> {
+    let host = q.host.map(|h| h.to_ascii_lowercase());
+    db::recent(&s.db.lock().unwrap(), 50, host.as_deref())
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+#[derive(Deserialize)]
+struct LogsQuery {
+    lines: Option<usize>,
+    /// "start" = first lines; anything else = last lines
+    from: Option<String>,
+}
+
+/// Container log of a Deployment's Replicas, read from Docker on request; never stored.
+/// Failed Deployments keep their containers stopped until the next deploy of the host, so this still works.
+async fn deployment_logs(
+    State(s): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    Query(q): Query<LogsQuery>,
+) -> Response {
+    let n = q.lines.unwrap_or(50).clamp(1, 500);
+    let from_end = q.from.as_deref() != Some("start");
+    let cs = match docker::of_deployment(&s.docker, id).await {
+        Ok(cs) => cs,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    if cs.is_empty() {
+        let msg = "no containers left for this Deployment (replaced by a newer one, or removed)";
+        return (StatusCode::NOT_FOUND, msg).into_response();
+    }
+    let mut out = Vec::new();
+    for c in &cs {
+        let cid = c.id.as_deref().unwrap_or_default();
+        let lines = match docker::logs(&s.docker, cid, n, from_end).await {
+            Ok(l) => l,
+            Err(e) => vec![format!("(cannot read the log: {e})")],
+        };
+        out.push(json!({
+            "container": &cid[..cid.len().min(12)],
+            "status": c.status,          // e.g. "Up 3 minutes", "Exited (1) 10 seconds ago"
+            "lines": lines,
+        }));
+    }
+    Json(out).into_response()
+}
+
+/// One Deployment, 404 if unknown
+async fn get_deployment(State(s): State<Arc<AppState>>, Path(id): Path<i64>) -> Response {
+    match db::get(&s.db.lock().unwrap(), id) {
+        Ok(Some(d)) => Json(d).into_response(),
+        Ok(None) => (StatusCode::NOT_FOUND, "no such deployment").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }
 
 /// Recorded progress log of one Deployment (same objects as /events), oldest first
@@ -264,12 +408,24 @@ mod tests {
 
     /// One HTTP/1.1 request over a fresh connection -> (status, body)
     async fn call(addr: SocketAddr, method: &str, path: &str, key: Option<&str>) -> (u16, String) {
-        let body = if path == "/login" { r#"{"password":"x"}"# } else { r#"{"image":"x:1"}"# };
+        let body = if path == "/login" {
+            r#"{"password":"x"}"#
+        } else {
+            r#"{"image":"x:1"}"#
+        };
         send(addr, method, path, key, body).await
     }
 
-    async fn send(addr: SocketAddr, method: &str, path: &str, key: Option<&str>, body: &str) -> (u16, String) {
-        let auth = key.map(|k| format!("Authorization: Bearer {k}\r\n")).unwrap_or_default();
+    async fn send(
+        addr: SocketAddr,
+        method: &str,
+        path: &str,
+        key: Option<&str>,
+        body: &str,
+    ) -> (u16, String) {
+        let auth = key
+            .map(|k| format!("Authorization: Bearer {k}\r\n"))
+            .unwrap_or_default();
         let req = format!(
             "{method} {path} HTTP/1.1\r\nHost: t\r\n{auth}Content-Type: application/json\r\n\
              Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -308,33 +464,96 @@ mod tests {
 
         // no key / wrong key of the same length
         assert_eq!(call(addr, "GET", "/deployments", None).await.0, 401);
-        assert_eq!(call(addr, "GET", "/deployments", Some(&"x".repeat(32))).await.0, 401);
+        assert_eq!(
+            call(addr, "GET", "/deployments", Some(&"x".repeat(32)))
+                .await
+                .0,
+            401
+        );
         assert_eq!(call(addr, "GET", "/deployments", Some(&key)).await.0, 200);
 
         // login is off without MINIPAAS_ADMIN_HASH
         assert_eq!(call(addr, "POST", "/login", None).await.0, 404);
 
         // host goes into a Docker label filter: only a-z 0-9 . -
-        assert_eq!(call(addr, "POST", "/apps/a_b/deploy", Some(&key)).await.0, 400);
+        assert_eq!(
+            call(addr, "POST", "/apps/a_b/deploy", Some(&key)).await.0,
+            400
+        );
         // env names go to Docker as KEY=VALUE: a bad name is refused before anything starts
         let bad_env = r#"{"image":"x:1","env":{"A-B":"1"}}"#;
-        assert_eq!(send(addr, "POST", "/apps/a.localhost/deploy", Some(&key), bad_env).await, (400, "bad env name \"A-B\"".into()));
+        assert_eq!(
+            send(
+                addr,
+                "POST",
+                "/apps/a.localhost/deploy",
+                Some(&key),
+                bad_env
+            )
+            .await,
+            (400, "bad env name \"A-B\"".into())
+        );
 
         // a Deployment holds the lock -> the next one gets 409 at once, no queue
         let held = s.deploy_lock.clone().try_lock_owned().unwrap();
-        assert_eq!(call(addr, "POST", "/apps/a.localhost/deploy", Some(&key)).await.0, 409);
+        assert_eq!(
+            call(addr, "POST", "/apps/a.localhost/deploy", Some(&key))
+                .await
+                .0,
+            409
+        );
         drop(held);
 
         // bug: the log lived only in SSE, a reload lost it. emit must record it, in order
         let id = db::start(&s.db.lock().unwrap(), "a.localhost", "x:1", 1).unwrap();
         s.emit(id, "a.localhost", "pulling", "x:1");
         s.emit(id, "a.localhost", "failed", "boom");
-        let (status, body) = call(addr, "GET", &format!("/deployments/{id}/events"), Some(&key)).await;
+        let (status, body) = call(
+            addr,
+            "GET",
+            &format!("/deployments/{id}/events"),
+            Some(&key),
+        )
+        .await;
         assert_eq!(status, 200);
         let log: Vec<Value> = serde_json::from_str(&body).unwrap();
         let steps: Vec<&str> = log.iter().map(|e| e["step"].as_str().unwrap()).collect();
         assert_eq!(steps, ["pulling", "failed"]);
         assert_eq!(log[1]["detail"], "boom");
         assert!(log[0]["at"].as_str().unwrap().ends_with('Z'));
+
+        // one Deployment, per-App history
+        assert_eq!(
+            call(addr, "GET", &format!("/deployments/{id}"), Some(&key))
+                .await
+                .0,
+            200
+        );
+        assert_eq!(
+            call(addr, "GET", "/deployments/999", Some(&key)).await.0,
+            404
+        );
+        db::start(&s.db.lock().unwrap(), "b.localhost", "y:1", 1).unwrap();
+        let (_, body) = call(addr, "GET", "/deployments?host=A.localhost", Some(&key)).await;
+        let rows: Vec<Value> = serde_json::from_str(&body).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["host"], "a.localhost");
+
+        // an App with no Route -> 404; delete waits for no Deployment (409 while one runs)
+        assert_eq!(
+            call(addr, "GET", "/apps/none.localhost", Some(&key))
+                .await
+                .0,
+            404
+        );
+        let held = s.deploy_lock.clone().try_lock_owned().unwrap();
+        assert_eq!(
+            call(addr, "DELETE", "/apps/a.localhost", Some(&key))
+                .await
+                .0,
+            409
+        );
+        drop(held);
+        assert_eq!(call(addr, "DELETE", "/apps/a_b", Some(&key)).await.0, 400);
     }
 }

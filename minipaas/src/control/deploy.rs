@@ -33,20 +33,38 @@ pub struct DeployReq {
     pub port: Option<u16>,
     pub health_path: Option<String>,
     pub replicas: Option<u8>,
-    /// Environment of every Replica. Often holds secrets: never stored, logged or sent over SSE
-    pub env: Option<BTreeMap<String, String>>,
+    /// Changes to the App's env: "v" = set, null = remove; names not listed keep their value.
+    /// Often holds secrets: never stored, logged or sent over SSE
+    pub env: Option<EnvChanges>,
 }
 
-/// {"KEY": "v"} -> ["KEY=v"] for Docker. Names: letter or _, then letters, digits, _
-pub fn env_list(env: &Option<BTreeMap<String, String>>) -> Result<Vec<String>, String> {
-    let Some(env) = env else { return Ok(Vec::new()) };
-    env.iter()
-        .map(|(k, v)| {
-            let ok = k.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-                && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-            if ok { Ok(format!("{k}={v}")) } else { Err(format!("bad env name {k:?}")) }
-        })
-        .collect()
+pub type EnvChanges = BTreeMap<String, Option<String>>;
+
+/// Names go to Docker as NAME=value: letter or _, then letters, digits, _
+pub fn check_env(env: &Option<EnvChanges>) -> Result<(), String> {
+    for k in env.iter().flat_map(|e| e.keys()) {
+        let ok = k
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !ok {
+            return Err(format!("bad env name {k:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// Running Version's env ("NAME=value") + the request's changes -> env of the new Version, sorted
+pub fn merge_env(kept: &[String], changes: &Option<EnvChanges>) -> Vec<String> {
+    let mut env: BTreeMap<&str, &str> = kept.iter().filter_map(|kv| kv.split_once('=')).collect();
+    for (k, v) in changes.iter().flatten() {
+        match v {
+            Some(v) => env.insert(k, v),
+            None => env.remove(k.as_str()),
+        };
+    }
+    env.into_iter().map(|(k, v)| format!("{k}={v}")).collect()
 }
 
 #[derive(Serialize)]
@@ -71,7 +89,15 @@ impl AppState {
         if let Err(e) = db::add_event(&self.db.lock().unwrap(), id, &at, step, detail) {
             eprintln!("  [deploy] record event of #{id}: {e}");
         }
-        let msg = serde_json::json!({ "id": id, "host": host, "step": step, "detail": detail, "at": at });
+        let msg =
+            serde_json::json!({ "id": id, "host": host, "step": step, "detail": detail, "at": at });
+        let _ = self.events.send(msg.to_string());
+    }
+
+    /// Live-only progress inside a step ("3/7 layers · 45/120 MB"): sent over SSE, not recorded
+    pub fn progress(&self, id: i64, host: &str, detail: &str) {
+        let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let msg = serde_json::json!({ "id": id, "host": host, "step": "progress", "detail": detail, "at": at });
         let _ = self.events.send(msg.to_string());
     }
 }
@@ -110,18 +136,25 @@ async fn run(s: &AppState, id: i64, host: &str, req: DeployReq) -> Result<Deploy
     let host = host.to_string();
     let health_path = req.health_path.unwrap_or_else(|| "/".to_string());
     let n = req.replicas.unwrap_or(1).max(1);
-    let env = env_list(&req.env)?;
     let t = Instant::now();
 
     // blue = what runs now (listed before green exists)
-    let blue: Vec<String> = docker::list(&s.docker, Some(&host))
+    let (blue_cs, stale): (Vec<_>, Vec<_>) = docker::list(&s.docker, Some(&host))
         .await?
         .into_iter()
-        .filter_map(|c| c.id)
-        .collect();
+        .partition(|c| c.state == Some(ContainerSummaryStateEnum::RUNNING));
+    // stopped containers of an earlier failed Deployment, kept only so their log could be read
+    remove_all(&s.docker, stale.iter().filter_map(|c| c.id.as_deref())).await;
+    let blue: Vec<String> = blue_cs.iter().filter_map(|c| c.id.clone()).collect();
+    check_env(&req.env)?;
+    // start from the running Version's env (read back from Docker), apply the request's changes
+    let env = merge_env(&kept_env(&s.docker, &blue_cs).await?, &req.env);
 
     s.emit(id, &host, "pulling", &req.image);
-    let spec = docker::pull(&s.docker, &req.image, req.port).await?;
+    let spec = docker::pull(&s.docker, &req.image, req.port, |p| {
+        s.progress(id, &host, p)
+    })
+    .await?;
     db::set_digest(&s.db.lock().unwrap(), id, &spec.digest)?;
     let pull_ms = t.elapsed().as_millis();
     let t = Instant::now();
@@ -129,10 +162,10 @@ async fn run(s: &AppState, id: i64, host: &str, req: DeployReq) -> Result<Deploy
 
     let mut green: Vec<Replica> = Vec::new();
     for _ in 0..n {
-        match docker::start_replica(&s.docker, &host, &health_path, &spec, &env).await {
+        match docker::start_replica(&s.docker, id, &host, &health_path, &spec, &env).await {
             Ok(r) => green.push(r),
             Err(e) => {
-                remove_all(&s.docker, green.iter().map(|r| r.id.as_str())).await;
+                stop_all(&s.docker, green.iter().map(|r| r.id.as_str())).await;
                 return Err(e);
             }
         }
@@ -142,10 +175,17 @@ async fn run(s: &AppState, id: i64, host: &str, req: DeployReq) -> Result<Deploy
     let t = Instant::now();
 
     let urls: Vec<&str> = green.iter().map(|r| r.url.as_str()).collect();
-    s.emit(id, &host, "waiting_ready", &urls.join(", "));
-    if !wait_ready(&urls, &health_path).await {
-        remove_all(&s.docker, green.iter().map(|r| r.id.as_str())).await;
-        return Err(format!("not Ready within 60s: GET {health_path} on {urls:?}").into());
+    s.emit(
+        id,
+        &host,
+        "waiting_ready",
+        &format!("GET {health_path} on {}", urls.join(", ")),
+    );
+    let ids: Vec<&str> = green.iter().map(|r| r.id.as_str()).collect();
+    if let Err(e) = wait_ready(&s.docker, &ids, &urls, &health_path).await {
+        // kept stopped, not removed: the next deploy of this host removes them (their log stays readable until then)
+        stop_all(&s.docker, ids.iter().copied()).await;
+        return Err(e.into());
     }
     let ready_ms = t.elapsed().as_millis();
 
@@ -200,8 +240,35 @@ async fn drain(old: &Route, limit: Duration) -> usize {
     }
 }
 
-/// Ready = every replica answers `path` with 2xx; checked every 100 ms, give up after 60 s
-async fn wait_ready(urls: &[&str], path: &str) -> bool {
+/// Ready = every replica answers `path` with 2xx; checked every 100 ms, give up after 60 s.
+/// A container that exits fails it at once (checked every second) instead of waiting out the 60 s.
+async fn wait_ready(
+    docker: &Docker,
+    ids: &[&str],
+    urls: &[&str],
+    path: &str,
+) -> Result<(), String> {
+    let exited = async {
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            for id in ids {
+                if let Ok(Some(code)) = docker::exited(docker, id).await {
+                    let short = &id[..id.len().min(12)];
+                    return format!(
+                        "container {short} exited with code {code} before it was Ready (see its log)"
+                    );
+                }
+            }
+        }
+    };
+    let ready = wait_healthy(urls, path);
+    tokio::select! {
+        ok = ready => if ok { Ok(()) } else { Err(format!("not Ready within 60s: GET {path} on {urls:?}")) },
+        e = exited => Err(e),
+    }
+}
+
+async fn wait_healthy(urls: &[&str], path: &str) -> bool {
     let backends: Vec<Backend> = urls.iter().map(|u| Backend::new(u)).collect();
     let all = async {
         let mut one_try = false;
@@ -274,8 +341,45 @@ pub async fn recover(s: &AppState) -> Result<(), Error> {
     Ok(())
 }
 
-fn label(c: &ContainerSummary, key: &str) -> Option<String> {
+/// Newest running container of an App's containers
+pub fn serving(cs: &[ContainerSummary]) -> Option<&ContainerSummary> {
+    cs.iter()
+        .filter(|c| c.state == Some(ContainerSummaryStateEnum::RUNNING))
+        .max_by_key(|c| c.created)
+}
+
+/// Names of the env vars the user set on this container (its `minipaas.env_keys` label)
+pub fn env_keys(c: &ContainerSummary) -> Vec<String> {
+    label(c, docker::ENV_KEYS)
+        .map(|l| {
+            l.split(',')
+                .filter(|n| !n.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The running Version's user env as "NAME=value"; values are read from Docker, never stored here
+async fn kept_env(d: &Docker, blue: &[ContainerSummary]) -> Result<Vec<String>, Error> {
+    match serving(blue) {
+        Some(c) if !env_keys(c).is_empty() => {
+            docker::user_env(d, c.id.as_deref().unwrap_or_default(), &env_keys(c)).await
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+pub fn label(c: &ContainerSummary, key: &str) -> Option<String> {
     c.labels.as_ref()?.get(key).cloned()
+}
+
+async fn stop_all<'a>(docker: &Docker, ids: impl Iterator<Item = &'a str>) {
+    for id in ids {
+        if let Err(e) = docker::stop(docker, id).await {
+            eprintln!("  [deploy] stop {id}: {e}");
+        }
+    }
 }
 
 async fn remove_all(docker: &Docker, ids: impl Iterator<Item = &str>) {
@@ -291,17 +395,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn env_list_formats_and_rejects_bad_names() {
-        let env = |pairs: &[(&str, &str)]| {
-            Some(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
+    fn env_changes_merge_onto_the_running_env_and_bad_names_are_refused() {
+        let ch = |pairs: &[(&str, Option<&str>)]| -> Option<EnvChanges> {
+            Some(
+                pairs
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.map(String::from)))
+                    .collect(),
+            )
         };
-        assert_eq!(env_list(&None), Ok(vec![]));
+        let kept = ["DB=postgres://a=b".to_string(), "LOG=info".to_string()];
+        // nothing sent = same env
+        assert_eq!(merge_env(&kept, &None), kept);
+        // set one, change one (value keeps '='), remove one
         assert_eq!(
-            env_list(&env(&[("POSTGRES_PASSWORD", "a=b c"), ("_X1", "")])),
-            Ok(vec!["POSTGRES_PASSWORD=a=b c".to_string(), "_X1=".to_string()])
+            merge_env(
+                &kept,
+                &ch(&[("LOG", None), ("DB", Some("x=y")), ("NEW", Some(""))])
+            ),
+            ["DB=x=y", "NEW="]
+        );
+        // removing a name that is not there is fine
+        assert_eq!(merge_env(&[], &ch(&[("GONE", None)])), Vec::<String>::new());
+
+        assert_eq!(
+            check_env(&ch(&[("POSTGRES_PASSWORD", Some("v")), ("_X1", None)])),
+            Ok(())
         );
         for bad in ["", "1X", "A-B", "A B", "A=B"] {
-            assert!(env_list(&env(&[(bad, "v")])).is_err(), "{bad:?} must be rejected");
+            assert!(
+                check_env(&ch(&[(bad, Some("v"))])).is_err(),
+                "{bad:?} must be rejected"
+            );
         }
     }
 }

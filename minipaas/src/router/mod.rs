@@ -120,6 +120,11 @@ impl Router {
             .insert(host.to_lowercase(), route);
     }
 
+    /// Remove `host`'s Route; requests already holding it finish normally
+    pub fn remove_route(&self, host: &str) -> Option<Arc<Route>> {
+        self.routes.write().unwrap().remove(&host.to_lowercase())
+    }
+
     pub fn find_route(&self, host: &str) -> Option<Arc<Route>> {
         // "Users.Localhost:3000" -> "users.localhost"
         let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
