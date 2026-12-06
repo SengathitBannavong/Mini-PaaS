@@ -3,6 +3,13 @@
   "plugins": ["react", "typescript", "oxc"],
   "rules": {
     "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
+    "react/only-export-components": ["warn", { "allowConstantExport": true }],
+    "max-lines-per-function": ["error", { "max": 48, "skipBlankLines": true, "skipComments": true }],
+    "complexity": ["error", 10],
+    "max-depth": ["error", 3],
+    "max-params": ["error", 4],
+    "one-var": ["error", "never"],
+    "prefer-const": "error",
+    "no-warning-comments": ["error", { "terms": ["todo", "fixme"] }]
   }
 }
