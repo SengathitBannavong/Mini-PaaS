@@ -248,7 +248,7 @@ case ${1:-} in
             for scenario in ${SCENARIOS:-s1}; do
                 for system in ${SYSTEMS:-mine nginx traefik traefik-hc}; do  # interleaved: drift hits all alike
                     echo "== run $run/${RUNS:-10}: $system $scenario"
-                    ./bench.sh run "$system" "$scenario" "$run" | tail -1
+                    ./bench.sh run "$system" "$scenario" "$run" | tail -2  # summary header + row
                 done
             done
         done

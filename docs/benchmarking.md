@@ -8,7 +8,7 @@ Linux, Docker, Rust, [vegeta](https://github.com/tsenart/vegeta), `jq`, `python3
 
 ```sh
 ./bench.sh images                 # testapp v1, v2, broken (again after changing backend.rs)
-./bench.sh run mine s1            # one run: per-second table + summary line
+./bench.sh run mine s1            # one run: per-second table + summary table
 # Run 1 time (default 10) + All scenario + Report
 RUNS=1 SYSTEMS="mine nginx traefik-hc" SCENARIOS="s0 s1 s3 s6 s7" ./bench.sh matrix
 ```

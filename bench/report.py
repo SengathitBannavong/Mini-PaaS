@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Summarise bench runs in /tmp/bench (written by bench.sh).
 Usage: bench/report.py                     CSV: one line per run, then median/min/max per system+scenario
-       bench/report.py --seconds FILE.bin  per-second table and summary line for one run
+       bench/report.py --seconds FILE.bin  per-second table and summary table for one run
        bench/report.py --save              write bench/results/<date_time>/ (see save())
 
 failed        5xx or broken connection (code 0)
@@ -108,6 +108,13 @@ def to_csv(header, table):
     return buf.getvalue()
 
 
+def to_table(header, table):
+    """Aligned columns for the terminal"""
+    rows = [[str(c) for c in header]] + [[str(c) for c in r] for r in table]
+    widths = [max(len(r[i]) for r in rows) for i in range(len(header))]
+    return "\n".join("  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in rows) + "\n"
+
+
 def to_md(header, table):
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     lines += ["| " + " | ".join(str(c) for c in row) + " |" for row in table]
@@ -200,8 +207,8 @@ def save(runs):
 
 if sys.argv[1:2] == ["--seconds"]:
     meta, rows = load(sys.argv[2])
-    print(to_csv(SECOND_FIELDS, seconds_table(rows)))
-    print(to_csv(FIELDS, [summary(meta, rows)]), end="")
+    print(to_table(SECOND_FIELDS, seconds_table(rows)))
+    print(to_table(FIELDS, [summary(meta, rows)]), end="")
     sys.exit()
 
 paths = []
@@ -219,5 +226,5 @@ if sys.argv[1:2] == ["--save"]:
     sys.exit()
 
 summaries = [summary(m, r) for _, m, r in runs]
-print(to_csv(FIELDS, summaries))
-print(to_csv(AGG_FIELDS, aggregate(summaries)), end="")
+print(to_table(FIELDS, summaries))
+print(to_table(AGG_FIELDS, aggregate(summaries)), end="")
