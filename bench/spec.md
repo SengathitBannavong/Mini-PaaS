@@ -131,3 +131,23 @@ export default function () {
 - [ ] rate ที่ยิงได้จริงตรงกับที่ตั้งไว้
 - [ ] git ไม่ `-dirty`
 - [ ] `manifest.md` บันทึก CPU/RAM, การผูก core, power mode และลำดับการรัน
+
+## 8. หน่วยความจำ (RSS)
+
+คำถาม: ระบบที่ถูกวัดใช้ RAM เท่าไรตอนรับโหลด และตอนสลับเวอร์ชัน
+
+| ค่า | วัดอย่างไร |
+|---|---|
+| `idle_rss_mb` | RSS รวมของทุก process ในระบบที่ถูกวัด ก่อนเริ่มยิงโหลด (หลัง v1 พร้อมแล้ว) |
+| `peak_rss_mb` | ค่าสูงสุดของ RSS รวม ระหว่างยิงโหลด สุ่มอ่านทุก 1 วินาที |
+
+- RSS รวม = ผลรวม `VmRSS` ใน `/proc/<pid>/status` ของทุก pid ใน `cgroup.procs` ของ cgroup ที่ระบบนั้นรันอยู่
+  - mine: systemd scope ของ `minipaas` (process เดียว)
+  - Nginx: container `bench-nginx` (master + worker; ตอน reload มี worker เก่ากับใหม่พร้อมกัน นับรวมเพราะเป็นต้นทุนจริง)
+  - Traefik: container `bench-traefik`
+- ใช้ RSS ไม่ใช้ `memory.peak` ของ cgroup เพราะ `memory.peak` รวม page cache ของไฟล์ ซึ่งขึ้นกับว่าอ่านไฟล์อะไรมาก่อน ไม่ใช่หน่วยความจำที่โปรแกรมใช้
+- ไม่นับ: container ของแอป (v1/v2 เหมือนกันทุกระบบ) และ Docker daemon (mine และ Traefik ใช้ daemon ทั้งคู่ Nginx ไม่ใช้)
+- สุ่มทุก 1 วินาที อาจพลาด spike ที่สั้นกว่า 1 วินาที เป็นข้อจำกัดที่ยอมรับได้
+- ชุดที่รัน: `s0` (ไม่สลับ: ต้นทุนของ proxy อย่างเดียว) และ `s7` (สลับ 29 ครั้ง: ดูว่า RAM โตหรือรั่วเมื่อสลับซ้ำ)
+
+ขนาดไฟล์ (บันทึกใน `manifest.md` ไม่ใช่ผลวัด): binary `minipaas` (release, UI ฝังในตัว) เทียบกับ image `nginx:1.27`, `traefik:v3.6.25` ซึ่งรวม OS ฐานไว้ด้วย จึงเทียบกันตรง ๆ ไม่ได้

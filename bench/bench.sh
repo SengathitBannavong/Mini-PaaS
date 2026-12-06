@@ -63,6 +63,33 @@ sleep_until() {
     if [ "$ms" -gt 0 ]; then sleep "$((ms / 1000)).$(printf %03d $((ms % 1000)))"; fi
 }
 
+# rss_mb PID: resident memory of every process in PID's cgroup, MB (bench/spec.md section 8)
+rss_mb() {
+    local cg kb=0 p
+    cg=/sys/fs/cgroup$(sed 's/^0:://' "/proc/$1/cgroup") || return 1  # gone: not the root cgroup
+    for p in $(cat "$cg/cgroup.procs"); do
+        kb=$((kb + $(awk '/^VmRSS/ {s = $2} END {print s + 0}' "/proc/$p/status" 2>/dev/null || echo 0)))
+    done
+    echo $((kb / 1024))
+}
+
+# watch_rss PID OUT: highest rss_mb, sampled every second, kept in OUT
+watch_rss() {
+    local peak=0 mb
+    while mb=$(rss_mb "$1"); do
+        if [ "$mb" -gt "$peak" ]; then peak=$mb; echo "$peak" >"$2"; fi
+        sleep 1
+    done
+}
+
+sut_pid() {
+    if [ "$SYSTEM" = "${SYSTEM#mine}" ]; then
+        docker inspect -f '{{.State.Pid}}' "bench-${SYSTEM%%-*}"
+    else
+        echo "$PID"
+    fi
+}
+
 # Mine (minipaas)
 mine_up() {
     local drain=${SYSTEM#mine}
@@ -194,12 +221,16 @@ run_one() {
     [[ $dur =~ ^[0-9]+s$ && $RATE =~ ^[0-9]+$ && $run =~ ^[0-9]+$ ]] \
         || die "RATE must be a number, DURATION seconds (e.g. 60s), RUN a number"
 
-    local out=$RESULTS/$SYSTEM-$SCENARIO-$run switches= start_ns at ok pid step
+    local out=$RESULTS/$SYSTEM-$SCENARIO-$run switches= start_ns at ok pid step sut idle watch
     trap cleanup EXIT
     cleanup
     "${SYSTEM%%-*}_up"
     ready "$URL" "$HOST" || die "$SYSTEM did not come up"
 
+    sut=$(sut_pid)
+    idle=$(rss_mb "$sut")
+    watch_rss "$sut" "$out.rss" &
+    watch=$!
     echo "$SYSTEM $SCENARIO run $run: $RATE req/s for $dur, ${#plan[@]} switch(es)"
     start_ns=$(date +%s%N)
     # -timeout 60s: vegeta's default 30 s would fail a 35 s request by itself
@@ -214,12 +245,14 @@ run_one() {
         switches+="${switches:+, }{\"at_ns\": $at, \"to\": \"${step#* }\", \"ok\": $ok, \"info\": ${SWITCH_INFO:-null}}"
     done
     wait "$pid"
+    kill "$watch"
 
     cat >"$out.json" <<JSON
 {
   "system": "$SYSTEM", "scenario": "$SCENARIO", "run": $run,
   "rate": $RATE, "duration": "$dur", "url": "$URL", "host": "$HOST", "start_ns": $start_ns,
   "switches": [$switches],
+  "rss_mb": {"idle": $idle, "peak": $(cat "$out.rss")},
   "slow": "1 in $SLOW_EVERY, $slow ms",
   "pin": "sut=$CPU_SUT ($MEM_SUT) app=$CPU_APP load=$CPU_LOAD",
   "vegeta_cpu": "$(cat "$out.cpu")",
@@ -243,7 +276,7 @@ case ${1:-} in
         run_one "${@:2}"
         ;;
     matrix)
-        rm -f "$RESULTS"/*-*.bin "$RESULTS"/*-*.json "$RESULTS"/*-*.cpu
+        rm -f "$RESULTS"/*-*.bin "$RESULTS"/*-*.json "$RESULTS"/*-*.cpu "$RESULTS"/*-*.rss
         for run in $(seq "${RUNS:-10}"); do
             for scenario in ${SCENARIOS:-s1}; do
                 for system in ${SYSTEMS:-mine nginx traefik traefik-hc}; do  # interleaved: drift hits all alike

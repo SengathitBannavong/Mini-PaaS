@@ -38,6 +38,10 @@ Commit first: every result records the git commit, and `-dirty` is flagged in th
 Each system under test gets CPU #2 and 2 GB, the test apps CPUs #4–#7, vegeta CPUs #8–#15 (`taskset`, systemd scope,
 `docker --cpuset-cpus`).
 
+Memory: RSS of every process in the system's cgroup (minipaas' scope, the Nginx / Traefik container), before the load
+(`idle_rss_mb`) and the highest value during it, sampled every second (`peak_rss_mb`). App containers and the Docker
+daemon are not counted. See `bench/spec.md` section 8.
+
 ## Results
 
 - `bench/report.py` reads `/tmp/bench`

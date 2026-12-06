@@ -10,16 +10,19 @@ switches      switches that went through / switches asked for (s6: the broken re
 route_eff_ms  switch command -> first response from the new version, median over the run's switches
               (includes the test app's 100-200 ms delay)
 steps_ms      minipaas only: pull/start/ready/drain of the switch Deployments, median per step
+idle_rss_mb   RSS of the system under test before the load starts (all processes of its cgroup)
+peak_rss_mb   highest RSS during the load, sampled every second (bench/spec.md section 8)
 """
 import base64, csv, glob, io, json, os, platform, statistics, subprocess, sys, tarfile, time
 from collections import defaultdict
 
 RESULTS = "/tmp/bench"
 SAVE_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
+BINARY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../minipaas/target/release/minipaas")
 VERSIONS = ["v1", "v2", "broken"]
 FIELDS = ["system", "scenario", "run", "rate", "rate_real", "requests", "failed", "p99_ms",
-          "peak_p99_ms", "switches", "route_eff_ms", "steps_ms"]
-AGG_FIELDS = ["system", "scenario", "runs", "stat", "failed", "peak_p99_ms", "route_eff_ms"]
+          "peak_p99_ms", "switches", "route_eff_ms", "steps_ms", "idle_rss_mb", "peak_rss_mb"]
+AGG_FIELDS = ["system", "scenario", "runs", "stat", "failed", "peak_p99_ms", "route_eff_ms", "peak_rss_mb"]
 SECOND_FIELDS = ["sec", "requests", "failed", "p99_ms"] + VERSIONS
 STEPS = ["pull_ms", "start_ms", "ready_ms", "drain_ms"]
 
@@ -73,6 +76,7 @@ def summary(meta, rows):
     eff = [e for e in (route_effective(s, rows) for s in ok) if e is not None]
     infos = [s["info"] for s in ok if isinstance(s["info"], dict)]
     steps = "/".join(str(round(statistics.median(i[k] for i in infos))) for k in STEPS) if infos else ""
+    rss = meta.get("rss_mb", {})  # older runs have none
     span = (max(r[0] for r in rows) - min(r[0] for r in rows)) / 1e9
     return [meta["system"], meta["scenario"], meta["run"], meta["rate"],
             f"{(len(rows) - 1) / span:.0f}" if span else "",
@@ -81,7 +85,7 @@ def summary(meta, rows):
             f"{max(p99([r[2] for r in s]) for s in per_second(rows).values()):.1f}",
             f"{len(ok)}/{len(switches)}",
             f"{statistics.median(eff):.1f}" if eff else ("never" if ok else ""),
-            steps]
+            steps, rss.get("idle", ""), rss.get("peak", "")]
 
 
 def aggregate(summaries):
@@ -143,6 +147,9 @@ def machine():
         ("Docker", sh("docker", "version", "--format", "{{.Server.Version}}")),
         ("nginx:1.27 image", image("nginx:1.27")),
         ("traefik:v3.6.25 image", image("traefik:v3.6.25")),
+        ("Size, MB (image includes its base OS)", "minipaas binary {:.1f}, nginx:1.27 image {:.0f}, traefik:v3.6.25 image {:.0f}".format(
+            os.path.getsize(BINARY) / 1e6,
+            *(int(sh("docker", "image", "inspect", "-f", "{{.Size}}", i) or 0) / 1e6 for i in ["nginx:1.27", "traefik:v3.6.25"]))),
     ]
 
 
