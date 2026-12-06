@@ -18,8 +18,12 @@ Missing or wrong → `401` with an empty body. The session cookie is checked fir
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | `POST` | [`/apps/{host}/deploy`](#post-appshostdeploy) | 🔒 | Deploy an image for a host |
-| `GET` | [`/apps`](#get-apps) | 🔒 | Routing table: Apps and their Replicas |
-| `GET` | [`/deployments`](#get-deployments) | 🔒 | Last 50 Deployments |
+| `GET` | [`/apps`](#get-apps) | 🔒 | Every App: Replicas, serving Version, env names, last Deployment |
+| `GET` | [`/apps/{host}`](#get-appshost) | 🔒 | One App |
+| `DELETE` | [`/apps/{host}`](#delete-appshost) | 🔒 | Remove an App: Route and containers |
+| `GET` | [`/deployments`](#get-deployments) | 🔒 | Last 50 Deployments, optionally of one App |
+| `GET` | [`/deployments/{id}`](#get-deploymentsid) | 🔒 | One Deployment |
+| `GET` | [`/deployments/{id}/logs`](#get-deploymentsidlogs) | 🔒 | Container log of a Deployment's Replicas (from Docker) |
 | `GET` | [`/deployments/{id}/events`](#get-deploymentsidevents) | 🔒 | Recorded progress log of one Deployment |
 | `GET` | [`/events`](#get-events) | 🔒 | Live Deployment progress (SSE) |
 | `POST` | [`/login`](#post-login) | — | Browser login with the admin password |
@@ -42,7 +46,7 @@ Start a Deployment: pull, start green, wait Ready, swap the Route, drain blue ([
 | `port` | integer | no | the image's single `EXPOSE` port |
 | `health_path` | string | no | `/` |
 | `replicas` | integer 1–255 | no | `1` (`0` is treated as `1`) |
-| `env` | object `{"NAME": "value"}` | no | none. Set in every Replica. Names: letter or `_`, then letters, digits, `_`. Not stored: send it again on the next deploy ([security](security.md#environment-variables-of-apps)) |
+| `env` | object `{"NAME": "value" \| null}` | no | **Changes** to the App's env: `"value"` sets, `null` removes; every name not listed keeps the serving Version's value (omitted = keep all). Set in every Replica. Names: letter or `_`, then letters, digits, `_`. Values are kept only by Docker ([security](security.md#environment-variables-of-apps)) |
 
 **Responses:**
 
@@ -78,11 +82,16 @@ curl -X POST "http://127.0.0.1:3001/apps/app.localhost/deploy?wait=true" \
 curl -X POST "http://127.0.0.1:3001/apps/app.localhost/deploy" \
      -H "Authorization: Bearer $MINIPAAS_API_KEY" -H 'Content-Type: application/json' \
      -d '{"image":"myorg/api:1.4","env":{"DATABASE_URL":"postgres://…","LOG_LEVEL":"info"}}'
+
+# next Version: change one, remove one, keep the rest
+     -d '{"image":"myorg/api:1.5","env":{"LOG_LEVEL":"debug","OLD_FLAG":null}}'
 ```
+
+To roll back, deploy an earlier digest: `"image": "myorg/api@sha256:…"` (from `/deployments`).
 
 ## `GET /apps`
 
-The Routing table as the Router sees it now.
+Every App that has a Route. Order is not fixed.
 
 `200`:
 
@@ -94,16 +103,42 @@ The Routing table as the Router sees it now.
     "replicas": [
       {"url": "http://172.17.0.4:80", "ready": true},
       {"url": "http://172.17.0.5:80", "ready": false}
-    ]
+    ],
+    "port": 80,
+    "env_keys": ["DATABASE_URL", "LOG_LEVEL"],
+    "current": {"id": 4, "image": "traefik/whoami:latest", "digest": "traefik/whoami@sha256:c471…", "status": "succeeded", "…": "…"},
+    "last": {"id": 5, "status": "failed", "…": "…"}
   }
 ]
 ```
 
-Order is not fixed. `ready` is the last health check result (every 10 s).
+| Field | Note |
+|---|---|
+| `replicas[].ready` | last health check result (every 10 s) |
+| `port`, `env_keys` | from the labels of the newest running container; `env_keys` are names only, never values. `null` / `[]` if Docker cannot be reached |
+| `current` | last **succeeded** Deployment of this host (the Version that serves), same shape as [`/deployments`](#get-deployments); `null` if none is recorded |
+| `last` | last Deployment of this host, any status |
+
+
+## `GET /apps/{host}`
+
+One App, same object as in [`GET /apps`](#get-apps). `404 no such app` if the host has no Route (never deployed, every deploy failed, or deleted).
+
+## `DELETE /apps/{host}`
+
+Remove the Route (the host answers `404`), then every container of the host; in-flight requests are cut. The history stays and gets a `removed` row (not sent over SSE).
+
+| Status | When |
+|---|---|
+| `204 No Content` | removed |
+| `400 Bad Request` | bad host |
+| `404 Not Found` | no Route and no containers for this host |
+| `409 Conflict` | a Deployment is running (it would recreate what is removed) |
+| `500` | Docker error; the Route may already be gone, run it again |
 
 ## `GET /deployments`
 
-Last 50 Deployments, newest first.
+Last 50 Deployments, newest first. `?host=app.localhost` = only that App's.
 
 `200`:
 
@@ -120,10 +155,29 @@ Last 50 Deployments, newest first.
 
 | Field | Note |
 |---|---|
-| `status` | `running`, `succeeded` or `failed` |
+| `status` | `running`, `succeeded`, `failed`, or `removed` (the App was deleted; not a deploy) |
 | `digest` | `null` if the pull failed |
 | `error` | `null` on success; `interrupted` if minipaas stopped during the Deployment |
 | `started_at`, `finished_at` | UTC ISO 8601; `finished_at` is `null` while running |
+
+## `GET /deployments/{id}`
+
+One Deployment, same object as in [`/deployments`](#get-deployments). Unknown id → `404`.
+
+## `GET /deployments/{id}/logs`
+
+stdout + stderr of the containers this Deployment started (label `minipaas.deployment`), read from Docker on each call. **Never stored** by minipaas.
+
+**Query:** `lines` (default 50, 1–500); `from=start` for the first lines, anything else for the last lines.
+
+`200`:
+
+```json
+[{"container": "b69d0e4809f3", "status": "Exited (1) 5 seconds ago",
+  "lines": ["2026-12-03T09:24:51.150Z ❌ Missing required environment variable MONGODB_URI"]}]
+```
+
+`404` when its containers are gone (replaced by a later Version, App deleted). A **failed** Deployment's containers stay stopped until the next deploy of the host, so its log can be read.
 
 ## `GET /deployments/{id}/events`
 
@@ -150,10 +204,11 @@ data: {"id":1,"host":"app.localhost","step":"pulling","detail":"localhost:5000/t
 |---|---|
 | `pulling` | image as requested |
 | `starting` | digest |
-| `waiting_ready` | green Replica URLs, comma-separated |
+| `waiting_ready` | `GET <health_path> on <green Replica URLs, comma-separated>` |
 | `draining` | `traffic is on the new Version` |
 | `succeeded` | empty |
 | `failed` | error message |
+| `progress` | live only, while `pulling`: `3/7 layers · 45.2/120.0 MB`, at most once a second. **Not recorded**: absent from `/deployments/{id}/events` |
 
 - Every Deployment ends with exactly one `succeeded` or `failed`.
 - A listener gets only events sent after it connected; the past is in `GET /deployments/{id}/events`.

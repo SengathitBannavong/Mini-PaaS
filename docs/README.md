@@ -2,26 +2,18 @@
 
 Start with the [project README](../README.md) (what it is, how to run it), then [ARCHITECTURE.md](../ARCHITECTURE.md) (how it fits together).
 
-## For developers
-
-| Document | Read it to … |
+| Document | For |
 |---|---|
-| [ARCHITECTURE.md](../ARCHITECTURE.md) | understand the parts, the request path, the deploy flow and the invariants |
-| [modules.md](modules.md) | find which file does what: every module, its types and functions |
-| [algorithms.md](algorithms.md) | see how load balancing, health checks, draining, the deploy lock and SSE work |
-| [api.md](api.md) | call the control plane: every endpoint, request, response and status code |
-| [security.md](security.md) | understand the API key, password hashing, sessions and what is not protected |
-| [configuration.md](configuration.md) | set environment variables, ports, files and the `.env` file |
-| [development.md](development.md) | set up, run in dev mode, test, change the UI, follow the conventions |
-| [benchmarking.md](benchmarking.md) | run the load tests and the Version-switch experiment |
-
-## Background
-
-| Document | Read it to … |
-|---|---|
-| [CONTEXT.md](CONTEXT.md) | use the project's words (App, Version, Replica, Route, Draining, …) exactly |
-| [adr/](adr/) | see why key decisions were made |
-| [proposal.md](proposal.md) | read the goals, scope and evaluation plan ([Vietnamese original](proposal.vi.md)) |
+| [modules.md](modules.md) | which file does what |
+| [algorithms.md](algorithms.md) | routing, load balancing, health checks, deploy, draining, SSE |
+| [api.md](api.md) | every endpoint, body and status code |
+| [security.md](security.md) | API key, password, sessions, app secrets, known gaps |
+| [configuration.md](configuration.md) | environment variables, ports, files |
+| [development.md](development.md) | setup, tests, conventions, commits |
+| [benchmarking.md](benchmarking.md) | load tests and the Version-switch experiment |
+| [databases.md](databases.md) | using a database with an App |
+| [CONTEXT.md](CONTEXT.md) | the project's words (App, Version, Replica, …) |
+| [proposal.md](proposal.md) | goals, scope, evaluation plan ([Vietnamese original](proposal.vi.md)) |
 
 ## Decisions (ADR)
 
@@ -32,6 +24,7 @@ Start with the [project README](../README.md) (what it is, how to run it), then 
 | [0003](adr/0003-docker-labels-are-the-source-of-truth.md) | Docker labels are the source of truth; SQLite keeps history |
 | [0004](adr/0004-session-cookie-plus-api-key.md) | Browser session cookie + API key, no JWT |
 | [0005](adr/0005-async-deploy-sse-and-embedded-ui.md) | Async deploy with SSE progress; UI embedded in the binary |
+| [0006](adr/0006-app-env-kept-in-docker.md) | App env kept in Docker between deploys, not in SQLite |
 
 ## Post-mortems
 
@@ -43,6 +36,4 @@ Engineering record of bugs that were found and fixed: cause, fix, how it slipped
 
 ## Keeping docs true
 
-- A change to behaviour updates the matching doc in the same commit.
-- Numbers (timeouts, intervals, limits) are copied from the code; [algorithms.md](algorithms.md#constants) lists where each one lives.
-- A new design decision gets an ADR: copy the format of an existing one, next number.
+A behaviour change updates its doc in the same commit; numbers are copied from the code ([Constants](algorithms.md#constants)); a new design decision gets the next ADR.

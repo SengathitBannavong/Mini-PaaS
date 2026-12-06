@@ -15,55 +15,22 @@ How to set up, run, test and change Mini PaaS. Settings: [configuration.md](conf
 
 ```sh
 git clone https://github.com/SengathitBannavong/Mini-PaaS && cd Mini-PaaS/minipaas
-(cd ui && npm ci && npm run build)       # UI, needed once so the API serves something at /
-cargo build
-cp .env.example .env
-openssl rand -hex 32                     # -> MINIPAAS_API_KEY
-cargo run -q -- hash-password            # type a password -> MINIPAAS_ADMIN_HASH
-# put both values into .env, in single quotes
+(cd ui && npm ci && npm run build)
+cp .env.example .env                     # API key: openssl rand -hex 32; hash: cargo run -q -- hash-password
 ```
+
+Put both values in `.env`, single-quoted ([configuration](configuration.md#env-file)).
 
 ## Run
 
-**Working on Rust only** (one terminal; UI from `ui/dist` on disk):
-
 ```sh
-cd minipaas && set -a && . ./.env && set +a && cargo run
-# API + UI: http://127.0.0.1:3001   Router: http://127.0.0.1:3000
+cd minipaas && set -a && . ./.env && set +a && cargo run     # API + UI :3001, Router :3000
+cd minipaas/ui && npm run dev                                # second terminal, UI work: http://localhost:5173
 ```
 
-**Working on the UI** (two terminals; the page reloads on save):
-
-```sh
-# 1
-cd minipaas && set -a && . ./.env && set +a && cargo run
-# 2
-cd minipaas/ui && npm run dev            # open http://localhost:5173
-```
-
-Vite forwards `/apps`, `/deployments`, `/events`, `/login`, `/logout` to `:3001`, so the page and the API share one origin and the login cookie works as in production. A new API path must be added to that list in `ui/vite.config.ts`.
-
-**Release build** (what users run; the UI is inside the binary):
-
-```sh
-cd minipaas
-(cd ui && npm run build)                 # always before cargo build --release
-cargo build --release
-set -a && . ./.env && set +a && target/release/minipaas
-```
-
-`build.rs` makes cargo rebuild when `ui/dist` changes, so a new UI build is never left out of the binary.
-
-**Try a deploy** without the UI:
-
-```sh
-curl -X POST "http://127.0.0.1:3001/apps/app.localhost/deploy?wait=true" \
-     -H "Authorization: Bearer $MINIPAAS_API_KEY" -H 'Content-Type: application/json' \
-     -d '{"image":"traefik/whoami:latest"}'
-curl -H 'Host: app.localhost' http://127.0.0.1:3000/
-```
-
-Clean up the containers it made: `docker ps -aq --filter label=minipaas.host | xargs -r docker rm -f`.
+- The debug build reads `ui/dist` from disk; the release build embeds it, so run `npm run build` before `cargo build --release` (`build.rs` rebuilds when `ui/dist` changes).
+- Vite forwards `/apps`, `/deployments`, `/events`, `/login`, `/logout` to `:3001`, so the login cookie works as in production. A new API path must be added to `ui/vite.config.ts`.
+- Remove every container minipaas made: `docker ps -aq --filter label=minipaas.host | xargs -r docker rm -f`.
 
 ## Tests
 
@@ -74,9 +41,7 @@ cargo test -- --ignored        # also the Docker test (pulls traefik/whoami, nee
 cd ui && npm test              # UI logic (node --test, no framework)
 ```
 
-What each test covers: [modules.md § Tests](modules.md#tests). The full version-switch check is the demo: `temp/demo.sh --auto` (local only) or the benchmark.
-
-Add a test with every change to logic: one small `#[test]` next to the code it checks, the smallest thing that fails if the logic breaks. A bug fix gets a test that fails without the fix; a bug worth remembering also gets a post-mortem in `docs/postmortems/` (see [docs/README.md](README.md#post-mortems)).
+Every change to logic gets one small test next to the code, the smallest thing that fails if the logic breaks; a bug fix gets a test that fails without it, and a bug worth remembering a [post-mortem](README.md#post-mortems). The full Version-switch check is the benchmark.
 
 ## Lint and format
 
@@ -99,7 +64,7 @@ cd ui && npm run build         # also type-checks (tsc -b)
 ### Add a Deployment step
 
 1. Do the work in `deploy::run`; call `s.emit(id, &host, "<step>", detail)` before it.
-2. UI: add the step to `STEPS` and `STEP_LABEL` in `ui/src/App.tsx`.
+2. UI: add the step to `STEPS` (`ui/src/progress.ts`) and `STEP_LABEL` (`ui/src/ui.tsx`).
 3. Update the step table in [api.md](api.md#get-events) and [algorithms.md](algorithms.md#6-deployment-blue-green).
 
 ### Add a Router middleware
@@ -130,15 +95,7 @@ type(scope) summary in imperative, with the milestone if any (closes #N)
 Optional body: what and why, wrapped at ~72 chars.
 ```
 
-| `type` | For |
-|---|---|
-| `feat` | new behaviour |
-| `fix` | bug fix |
-| `add` | new file, script or data that is not a feature (bench sets, charts) |
-| `docs` | documentation only |
-| `refactor`, `test`, `chore` | as usual |
-
-`scope` is the area: `router`, `control`, `ui`, `bench`, `readme`, … End with `(closes #N)` when the commit finishes an issue, `(refs #N)` when it is part of one.
+`type`: `feat`, `fix`, `add` (files or data that are not a feature: bench sets, charts), `docs`, `refactor`, `test`, `chore`. `scope`: `router`, `control`, `ui`, `bench`, … `(closes #N)` finishes an issue, `(refs #N)` is part of one.
 
 Example: `feat(control) M6 async deploy: 202/409, ?wait=true, SSE /events (closes #27)`
 

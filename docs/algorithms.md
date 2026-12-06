@@ -6,28 +6,16 @@ How each moving part works, with the code that does it. Numbers are copied from 
 
 `Router::find_route` (`router/mod.rs`)
 
-1. Take the `Host` header; drop everything from the first `:` (the port).
-2. Lower-case it (ASCII).
-3. Look it up in `HashMap<String, Arc<Route>>` under a read lock and clone the `Arc`.
-
-Cost: one hash lookup. The read lock is held only for the lookup; the request then works on its own `Arc<Route>`, so a swap in the middle of a request does not affect it.
+`Host` header without the port, lower-cased, looked up in `HashMap<String, Arc<Route>>`. The read lock is held only for the lookup; the request works on its own `Arc<Route>`, so a swap in the middle of a request does not affect it.
 
 **Swap** (`Router::set_route`): build a complete new `Route`, take the write lock, `insert` (replaces the old `Arc`). Readers see the old or the new Route, never a mix. The old Route stays alive while any request still holds it, which is what draining counts on.
 
 ## 2. Load balancing: round-robin over Ready Replicas
 
-`Route::next_backend` (`router/mod.rs`)
+`Route::next_backend` (`router/mod.rs`): `ready[current.fetch_add(1) % ready.len()]`, `503` if none is Ready.
 
-```
-healthy = [b for b in backends if b.healthy]
-if healthy is empty → None (503)
-i = current.fetch_add(1) % len(healthy)
-return healthy[i]
-```
-
-- `current` is an `AtomicUsize`: no lock between concurrent requests; `Relaxed` ordering is enough because only the spread matters, not the exact order.
-- The counter runs over the *Ready* list, so a Replica that becomes unhealthy is skipped from the next request on.
-- Not weighted, not least-connections: every Replica of a Version is the same image with the same limits, so equal share is the right default.
+- `current` is an `AtomicUsize` (`Relaxed`): no lock between requests; only the spread matters.
+- Not weighted: every Replica of a Version is the same image with the same limits.
 
 ## 3. In-flight counting
 
@@ -63,8 +51,9 @@ Ceiling: checks are sequential, so with many Replicas one round can take longer 
 
 ```
 blue  = containers labelled minipaas.host=<host>          (listed before green exists)
+env   = blue's env + the request's changes                (see below)
 emit pulling
-spec  = pull(image)                → digest + port         (≤ 300 s)
+spec  = pull(image)                → digest + port         (≤ 300 s, progress ≤ 1/s)
 emit starting
 green = start N containers of spec.digest                  (any error → remove green, fail)
 emit waiting_ready
@@ -80,9 +69,11 @@ record + emit succeeded / failed
 - **Version = digest.** The container is created from `repo@sha256:…`, not the tag, so the Version that runs is exactly the one recorded.
 - **Tag**: an image without tag or digest gets `:latest`; the Engine API would otherwise pull every tag of the repository.
 - **Port**: the one in the request, else the image's single `EXPOSE`; zero or several → error.
-- **Env**: the request's `env` is given to every green Replica; it is not copied from blue, so a deploy without it starts the new Version without it.
-- **Failure before the swap** never touches the Routing table or blue.
-- **Timings** (`pull_ms`, `start_ms`, `ready_ms`, `drain_ms`) are returned with `?wait=true` and logged; they explain the Route-effective time in the benchmark.
+- **Env** (`kept_env`, `merge_env`): read the names in blue's `minipaas.env_keys` label, copy those variables from its config (`docker inspect`), apply the request's changes (`"v"` sets, `null` removes). The UI can change one variable without knowing the others ([ADR 0006](adr/0006-app-env-kept-in-docker.md)).
+- **Pull progress**: `PullProgress` sums bytes per layer from Docker's stream; `x/y layers · MB` goes out as a live-only `progress` event, at most once a second.
+- **Failure before the swap** never touches the Routing table or blue. Green is **stopped, not removed**, so its log stays readable; the next deploy of the host (or `recover`) removes it.
+- **Fail fast**: every second each green container is inspected; one that exited fails the Deployment at once instead of after 60 s.
+- **Timings** (`pull_ms` … `drain_ms`) are returned with `?wait=true`; they explain the Route-effective time in the benchmark.
 
 ## 7. Draining
 
@@ -117,37 +108,16 @@ Bench controls (`MINIPAAS_DRAIN`): `none` removes blue right after the swap, `fi
 `AppState::emit`, `api::events`
 
 - One `tokio::sync::broadcast` channel, capacity 256 messages. Each event is a JSON string `{id, host, step, detail, at}`.
-- `emit` first appends the event to the `events` table, then broadcasts it. The UI loads the recorded log (`GET /deployments/{id}/events`) after a reload and follows live events from there, skipping ones it already has (same `at` and `step`).
-- `emit` ignores "no listener", so deploys never wait for the UI.
-- Each `GET /events` subscribes and gets every event sent after it connected. A listener more than 256 events behind gets `Lagged`; the stream skips the missed events instead of closing.
-- `axum` sends a keep-alive comment every 15 s so proxies do not close an idle stream.
+- `emit` appends the event to the `events` table, then broadcasts it (never waiting for listeners). After a reload the UI loads the recorded log and continues live, skipping events it already has (same `at` and `step`).
+- A listener more than 256 events behind skips the missed ones instead of closing. Keep-alive comment every 15 s.
 
-## 10. Password hashing and checking
+## 10. Removing an App
 
-`auth::hash_password`, `auth::verify_password`; see [security.md](security.md#admin-password)
+`api::delete_app`
 
-- **argon2id** with the crate defaults (19 MiB memory, 2 iterations, 1 lane), 16-byte random salt from the OS.
-- Output is a PHC string that carries algorithm, version, parameters, salt and hash: `$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>`.
-- Verify parses that string, hashes the given password with the same salt and parameters, and compares.
-- Runs in `spawn_blocking`: hashing is slow on purpose and must not block the async threads.
-
-## 11. API key compare (constant time)
-
-`require_auth` (`control/api.rs`)
-
-```
-ok = len(got) == len(key) and fold(0, acc | (a XOR b) for a, b in zip(got, key)) == 0
-```
-
-Every byte is compared even after a mismatch, so the response time does not reveal how many leading bytes were right. The length is not secret (≥ 32 is documented).
-
-## 12. Sessions
-
-`auth::Sessions`
-
-- Token = 32 bytes from the OS RNG, hex-encoded (64 chars). Map `token → expiry` (now + 8 h) behind a `Mutex`.
-- `valid` first drops every expired entry, then looks the token up. Expiry is enforced by the server, not only by the cookie's `Max-Age`.
-- Several sessions may exist at once (several browsers); logout removes only its own token.
+1. `try_lock` the deploy lock: busy → `409` (a Deployment would recreate the containers).
+2. Remove the Route (the host now answers `404`), then every container of the host. In-flight requests are cut: nothing takes over, so there is no draining.
+3. Add a `removed` history row. A later deploy of the host starts from nothing, env included.
 
 ## Constants
 
@@ -156,9 +126,12 @@ Every byte is compared even after a mismatch, so the response time does not reve
 | 10 s | health check interval | `main.rs` (`start_health_checks(.., 10)`) |
 | 3 s | health check timeout | `router/health.rs` |
 | 100 ms / 60 s | Ready polling / limit during a deploy | `deploy.rs` `wait_ready` |
+| 1 s | check whether a green container exited | `deploy.rs` `wait_ready` |
+| 50 (1–500) | container log lines per request | `api.rs` `deployment_logs` |
 | 50 ms / 30 s | drain polling / limit | `deploy.rs` `drain`, `run` |
 | 3 s | `MINIPAAS_DRAIN=fixed` wait | `deploy.rs` `run` |
 | 300 s | image pull limit | `docker.rs` `pull` |
+| 1 s | most frequent pull `progress` event | `docker.rs` `pull` |
 | 256 | SSE broadcast buffer | `main.rs` |
 | 50 | rows in `GET /deployments` | `api.rs` `history` |
 | 8 h | session lifetime | `auth.rs` `TTL`, cookie `Max-Age=28800` |

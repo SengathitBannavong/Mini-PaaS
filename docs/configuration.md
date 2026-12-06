@@ -57,7 +57,7 @@ Fixed in `main.rs`; both bind to localhost only.
 ## Docker
 
 - Connects with `bollard`'s local defaults: `DOCKER_HOST` if set, else `/var/run/docker.sock`. The user needs access to it.
-- Containers it creates carry the labels `minipaas.host`, `minipaas.port`, `minipaas.health_path` ([ADR 0003](adr/0003-docker-labels-are-the-source-of-truth.md)). Do not put these labels on other containers.
+- Containers it creates carry `minipaas.*` labels (`host`, `port`, `health_path`, `env_keys`, `deployment`; [ADR 0003](adr/0003-docker-labels-are-the-source-of-truth.md)). Do not put them on other containers.
 - Containers keep running when `minipaas` stops; the next start picks them up. Remove all: `docker ps -aq --filter label=minipaas.host | xargs -r docker rm -f`.
 
 ## Files

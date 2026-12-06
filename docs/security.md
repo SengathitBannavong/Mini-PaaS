@@ -25,30 +25,27 @@ Out of scope: the apps themselves, the Docker daemon (whoever runs `minipaas` ca
 
 Why both, and why not JWT: [ADR 0004](adr/0004-session-cookie-plus-api-key.md).
 
-`require_auth` (`control/api.rs`) checks the session cookie first, then the API key. It guards `/apps`, `/apps/{host}/deploy`, `/deployments`, `/events`. `/login`, `/logout` and the UI files are public; the UI shows nothing without a login because its data calls are guarded.
+`require_auth` (`control/api.rs`) checks the session cookie first, then the API key. It guards `/apps…`, `/deployments…` and `/events`. `/login`, `/logout` and the UI files are public; the UI shows nothing without a login because its data calls are guarded.
 
 ## API key
 
 - At least 32 characters, or the process refuses to start. Generate with `openssl rand -hex 32` (64 hex chars, 256 bits).
-- Compared in constant time ([algorithms §11](algorithms.md#11-api-key-compare-constant-time)).
+- Compared in constant time: every byte is XOR-ed even after a mismatch, so timing does not reveal how many leading bytes were right.
 - Never shipped to the browser: the UI uses the session cookie only.
 - Rotate: change the variable and restart. There is one key; every client must be updated.
 
 ## Admin password
 
-- Create the hash: `minipaas hash-password`, type the password, press Enter. It prints a PHC string; put it in `MINIPAAS_ADMIN_HASH`.
-- **argon2id**, crate defaults: 19 MiB memory, 2 iterations, 1 lane; 16-byte random salt per hash. Each guess costs that much memory and time, which is what makes a stolen hash slow to crack. Use a long password.
-- The salt is stored inside the PHC string (`$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>`). It is not secret; it makes equal passwords hash differently and defeats precomputed tables. No pepper (server-side secret) is used.
-- Checked on a blocking thread so a slow hash never stalls other requests.
-- Change or reset: make a new hash, update the variable, restart. The plain password is never stored, so a forgotten one cannot be recovered, only replaced.
-- In `.env`, single-quote the hash: it contains `$`, which the shell would expand.
+- `minipaas hash-password` prints a PHC string (`$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>`) for `MINIPAAS_ADMIN_HASH`. Single-quote it in `.env` (it contains `$`).
+- **argon2id**, crate defaults (19 MiB, 2 iterations, 1 lane), 16-byte random salt: every guess costs that memory and time. No pepper.
+- Checked on a blocking thread, so a slow hash never stalls other requests.
+- Forgotten password: make a new hash and restart; the plain password is never stored.
 
 ## Sessions
 
-- Token: 32 bytes from the OS random generator, hex (64 chars). Unguessable; never logged.
-- Lifetime 8 h, enforced by the server (`Sessions::valid`), not only by the cookie's `Max-Age`.
-- Kept in memory: a restart ends every session.
-- Several sessions may exist at once (several browsers or devices). Logout ends only the current one.
+- Token: 32 random bytes from the OS, hex. Never logged.
+- 8 h, enforced by the server (`Sessions::valid` drops expired ones first), not only by the cookie.
+- In memory: a restart ends every session. Several may exist; logout ends only its own.
 - Cookie flags:
 
 | Flag | Effect |
@@ -60,18 +57,20 @@ Why both, and why not JWT: [ADR 0004](adr/0004-session-cookie-plus-api-key.md).
 
 ## Environment variables of Apps
 
-The deploy request may carry `env` (often passwords, tokens, database URLs).
+The deploy `env` often holds passwords and database URLs.
 
-- Passed straight to Docker as `NAME=value` for every Replica.
-- **Never stored by minipaas**: not in SQLite, not in the API log, not in SSE events, not in `/deployments`. Checked by deploying `TOP_SECRET=…` and searching the log and the database.
-- Still visible to anyone who can run `docker inspect` on the host: that is where Docker keeps it. Whoever has Docker access already controls the host.
-- Not remembered between deploys: a new Version without `env` starts without it. If the App needs it to answer its health check, the deploy fails at `waiting_ready` and the running Version keeps serving.
-- The admin UI shows the values in plain text while typing.
+- Docker keeps the values in the container config (root-only, on disk). **minipaas never stores them**: not in SQLite, logs, SSE or API responses. Only the names are kept, in the label `minipaas.env_keys`. Each deploy reads the values back from the serving container ([ADR 0006](adr/0006-app-env-kept-in-docker.md)).
+- The UI masks typed values (show / hide per row) and never shows saved ones. It masks with CSS, not `type=password`, so password managers do not offer to save them.
+- Anyone who can run `docker inspect` sees them; Docker access already means control of the host.
+
+## Container logs
+
+The log buttons and `GET /deployments/{id}/logs` read the App's stdout/stderr from Docker on request; minipaas never stores them. An App may print secrets in an error; only a logged-in admin sees them, who could run `docker logs` anyway.
 
 ## Input checks
 
 - `host` in the deploy path: lower-cased, only `a-z 0-9 . -`. It goes into a Docker label filter and the Routing table, so nothing else is allowed.
-- `env` names: letter or `_`, then letters, digits, `_` (`deploy::env_list`); anything else → `400` before any container starts.
+- `env` names: letter or `_`, then letters, digits, `_` (`deploy::check_env`); anything else → `400` before any container starts.
 - JSON bodies are parsed into typed structs; anything else is rejected by `axum` (`400` / `415` / `422`).
 - Images are run by digest; there is no shell anywhere in the deploy path.
 

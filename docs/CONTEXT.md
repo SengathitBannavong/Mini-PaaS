@@ -19,7 +19,7 @@ One running container of a **Version**, reached by the **Router** at its IP on D
 _Avoid_: backend, instance, upstream
 
 **Deployment** (_Lần triển khai_):
-One deploy command for an **App**: pull the image, start the new **Version**, switch traffic if it becomes **Ready**. Recorded as one row in SQLite with status `running`, `succeeded` or `failed`. Only one Deployment runs at a time across all Apps.
+One deploy command for an **App**: pull the image, start the new **Version**, switch traffic if it becomes **Ready**. Recorded as one row in SQLite with status `running`, `succeeded` or `failed` (deleting an App adds a `removed` row to the same history). Only one Deployment runs at a time across all Apps.
 _Avoid_: release, rollout
 
 **Ready** (_Sẵn sàng_):
