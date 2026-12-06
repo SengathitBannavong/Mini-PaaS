@@ -3,6 +3,12 @@
 // at = server time (ISO 8601) the step started
 export type Ev = { id: number; host: string; step: string; detail: string; at: string }
 
+/** Vietnamese label of each step */
+export const STEP_LABEL: Record<string, string> = {
+  pulling: 'Tải image', starting: 'Khởi chạy', waiting_ready: 'Chờ sẵn sàng',
+  draining: 'Chuyển tải', succeeded: 'Hoàn tất', failed: 'Thất bại', removed: 'Đã xoá ứng dụng',
+}
+
 export const STEPS = ['pulling', 'starting', 'waiting_ready', 'draining', 'succeeded']
 
 /** Add one live SSE event to the log on screen. */
@@ -119,3 +125,21 @@ export function syncVars(vars: EnvVar[], keys: string[]): EnvVar[] {
   const fresh = vars.filter((v) => !v.existing && !keys.includes(v.name.trim()) && (v.name || v.value))
   return [...existing, ...(fresh.length ? fresh : [newVar()])]
 }
+
+/** Text pasted into row `i`'s name box. A .env file ("A=1\nB=2") replaces that row with one row per line,
+ *  updating rows that already have the name. null = not a .env file: let the browser paste it as usual. */
+export function pasteVars(vars: EnvVar[], i: number, text: string): EnvVar[] | null {
+  if (!text.includes('=')) return null
+  const parsed = parseEnv(text)
+  if ('error' in parsed) return null
+  let next = vars.filter((_, j) => j !== i)
+  for (const [name, value] of Object.entries(parsed.env)) {
+    const at = next.findIndex((v) => v.name === name)
+    if (at >= 0) next = next.map((v, j) => (j === at ? { ...v, value, mode: 'edit' } : v))
+    else next = [...next, { name, value, existing: false, mode: 'edit' }]
+  }
+  return next
+}
+
+/** The Deployment this event belongs to has ended */
+export const isDone = (ev?: Ev) => ev?.step === 'succeeded' || ev?.step === 'failed'

@@ -1,7 +1,7 @@
 // node --test (npm test): no test framework needed
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { appLink, envChanges, syncVars, mergeEvent, parseEnv, parseRoute, runningId, stepClasses, stepTimes, type Ev } from './progress.ts'
+import { appLink, envChanges, pasteVars, syncVars, mergeEvent, parseEnv, parseRoute, runningId, stepClasses, stepTimes, type Ev } from './progress.ts'
 
 const ev = (id: number, step: string, at: string): Ev => ({ id, host: 'a.localhost', step, detail: '', at })
 
@@ -89,4 +89,14 @@ test('syncVars: rows follow the App env names, typed rows survive, a deployed na
   // after a deploy that added N, N is an existing var; another App (no keys) drops A
   assert.deepEqual(syncVars([keep('A'), typed('N', '1')], ['A', 'N']), [keep('A'), keep('N'), blank])
   assert.deepEqual(syncVars([keep('A')], []), [blank])
+})
+
+test('pasteVars: a .env replaces the row it was pasted into, updates names already there', () => {
+  const keep = { name: 'A', value: '', existing: true, mode: 'keep' as const }
+  const blank = { name: '', value: '', existing: false, mode: 'edit' as const }
+  assert.deepEqual(pasteVars([keep, blank], 1, 'A=1\nB=2'), [
+    { ...keep, value: '1', mode: 'edit' },
+    { name: 'B', value: '2', existing: false, mode: 'edit' },
+  ])
+  assert.equal(pasteVars([blank], 0, 'plain text'), null)
 })

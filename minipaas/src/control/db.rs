@@ -56,24 +56,30 @@ pub fn open(path: &str) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-/// Record that the App `host` was deleted: a finished history row with one `removed` event.
-/// `image`/`digest` = the Version that was serving (None if it never served)
-pub fn removed(
-    conn: &Connection,
-    host: &str,
-    image: &str,
-    digest: Option<&str>,
-    replicas: usize,
-    at: &str,
-    detail: &str,
-) -> rusqlite::Result<i64> {
+/// History row for a deleted App. `image`/`digest` = the Version that was serving (None if it never served)
+pub struct Removal<'a> {
+    pub host: &'a str,
+    pub image: &'a str,
+    pub digest: Option<&'a str>,
+    pub replicas: usize,
+    pub at: &'a str,
+    pub detail: &'a str,
+}
+
+/// Record that an App was deleted: a finished history row with one `removed` event.
+pub fn removed(conn: &Connection, r: &Removal) -> rusqlite::Result<i64> {
     conn.execute(
         "INSERT INTO deployments (host, image, digest, replicas, status, started_at, finished_at)
          VALUES (?1, ?2, ?3, ?4, 'removed', ?5, ?5)",
-        params![host, image, digest, replicas as i64, at],
+        params![r.host, r.image, r.digest, r.replicas as i64, r.at],
     )?;
     let id = conn.last_insert_rowid();
-    add_event(conn, id, at, "removed", detail)?;
+    let e = Event {
+        at: r.at,
+        step: "removed",
+        detail: r.detail,
+    };
+    add_event(conn, id, &e)?;
     Ok(id)
 }
 
@@ -118,16 +124,17 @@ pub fn finish(conn: &Connection, id: i64, error: Option<&str>) -> rusqlite::Resu
     Ok(())
 }
 
-pub fn add_event(
-    conn: &Connection,
-    id: i64,
-    at: &str,
-    step: &str,
-    detail: &str,
-) -> rusqlite::Result<()> {
+/// One line of a Deployment's progress log
+pub struct Event<'a> {
+    pub at: &'a str,
+    pub step: &'a str,
+    pub detail: &'a str,
+}
+
+pub fn add_event(conn: &Connection, id: i64, e: &Event) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO events (deployment_id, at, step, detail) VALUES (?1, ?2, ?3, ?4)",
-        params![id, at, step, detail],
+        params![id, e.at, e.step, e.detail],
     )?;
     Ok(())
 }
@@ -214,8 +221,9 @@ mod tests {
         let ok = start(&conn, "a.localhost", "img:v1", 1).unwrap();
         set_digest(&conn, ok, "img@sha256:1").unwrap();
         finish(&conn, ok, None).unwrap();
-        add_event(&conn, ok, "t1", "pulling", "img:v1").unwrap();
-        add_event(&conn, ok, "t2", "succeeded", "").unwrap();
+        for (at, step, detail) in [("t1", "pulling", "img:v1"), ("t2", "succeeded", "")] {
+            add_event(&conn, ok, &Event { at, step, detail }).unwrap();
+        }
         let log = events(&conn, ok).unwrap();
         assert_eq!(log.len(), 2);
         assert_eq!(log[0]["step"], "pulling");
@@ -275,16 +283,15 @@ mod tests {
         let conn = open(path).unwrap();
         assert_eq!(current(&conn, "a.localhost").unwrap().unwrap()["id"], 1);
         assert_eq!(events(&conn, 1).unwrap().len(), 1);
-        let id = removed(
-            &conn,
-            "a.localhost",
-            "img:1",
-            Some("img@sha256:1"),
-            1,
-            "t2",
-            "containers removed: 1",
-        )
-        .unwrap();
+        let r = Removal {
+            host: "a.localhost",
+            image: "img:1",
+            digest: Some("img@sha256:1"),
+            replicas: 1,
+            at: "t2",
+            detail: "containers removed: 1",
+        };
+        let id = removed(&conn, &r).unwrap();
         let d = get(&conn, id).unwrap().unwrap();
         assert_eq!(
             (d["status"].as_str(), d["finished_at"].as_str()),

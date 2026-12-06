@@ -1,4 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -8,7 +10,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::control::db;
-use crate::control::docker::{self, Error, Replica};
+use crate::control::docker::{self, Error, Replica, Spec};
 use crate::router::{Backend, Route, Router, health};
 
 /// Everything the control plane shares between request
@@ -82,23 +84,37 @@ pub struct DeployRes {
 
 pub type Running = (i64, tokio::task::JoinHandle<Result<DeployRes, Error>>);
 
-impl AppState {
-    /// Record how Deployment `id` is going and tell SSE listeners (nobody listening is fine)
-    pub fn emit(&self, id: i64, host: &str, step: &str, detail: &str) {
+/// One Deployment of one App: what its progress events are tagged with
+pub struct Deployment<'a> {
+    pub s: &'a AppState,
+    pub id: i64,
+    pub host: &'a str,
+}
+
+impl Deployment<'_> {
+    /// Record how the Deployment is going and tell SSE listeners (nobody listening is fine)
+    pub fn emit(&self, step: &str, detail: &str) {
         let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        if let Err(e) = db::add_event(&self.db.lock().unwrap(), id, &at, step, detail) {
-            eprintln!("  [deploy] record event of #{id}: {e}");
+        let e = db::Event {
+            at: &at,
+            step,
+            detail,
+        };
+        if let Err(err) = db::add_event(&self.s.db.lock().unwrap(), self.id, &e) {
+            eprintln!("  [deploy] record event of #{}: {err}", self.id);
         }
-        let msg =
-            serde_json::json!({ "id": id, "host": host, "step": step, "detail": detail, "at": at });
-        let _ = self.events.send(msg.to_string());
+        self.send(step, detail, &at);
     }
 
     /// Live-only progress inside a step ("3/7 layers · 45/120 MB"): sent over SSE, not recorded
-    pub fn progress(&self, id: i64, host: &str, detail: &str) {
+    pub fn progress(&self, detail: &str) {
         let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let msg = serde_json::json!({ "id": id, "host": host, "step": "progress", "detail": detail, "at": at });
-        let _ = self.events.send(msg.to_string());
+        self.send("progress", detail, &at);
+    }
+
+    fn send(&self, step: &str, detail: &str, at: &str) {
+        let msg = serde_json::json!({ "id": self.id, "host": self.host, "step": step, "detail": detail, "at": at });
+        let _ = self.s.events.send(msg.to_string());
     }
 }
 
@@ -117,112 +133,185 @@ pub fn start(s: Arc<AppState>, host: String, req: DeployReq) -> Result<Option<Ru
     // own task: a client that disconnects must not stop a deploy half-way
     let handle = tokio::spawn(async move {
         let _guard = guard; // held until this Deployment ends
-        let res = run(&s, id, &host, req).await;
+        let d = Deployment {
+            s: &s,
+            id,
+            host: &host,
+        };
+        let res = run(&d, req).await;
         let err = res.as_ref().err().map(|e| e.to_string());
         if let Err(e) = db::finish(&s.db.lock().unwrap(), id, err.as_deref()) {
             eprintln!("  [deploy] record finish of #{id}: {e}");
         }
         match &err {
-            None => s.emit(id, &host, "succeeded", ""),
-            Some(e) => s.emit(id, &host, "failed", e),
+            None => d.emit("succeeded", ""),
+            Some(e) => d.emit("failed", e),
         }
         res
     });
     Ok(Some((id, handle)))
 }
 
-/// pull -> start green -> wait Ready -> swap Route -> drain blue (<= 30s) -> remove blue
-async fn run(s: &AppState, id: i64, host: &str, req: DeployReq) -> Result<DeployRes, Error> {
-    let host = host.to_string();
-    let health_path = req.health_path.unwrap_or_else(|| "/".to_string());
-    let n = req.replicas.unwrap_or(1).max(1);
-    let t = Instant::now();
+/// What the steps of one Deployment hand to each other
+struct Work {
+    req: DeployReq,
+    health_path: String,
+    env: Vec<String>,
+    spec: Spec,
+    green: Vec<Replica>,
+    cut: usize,
+}
 
-    // blue = what runs now (listed before green exists)
-    let (blue_cs, stale): (Vec<_>, Vec<_>) = docker::list(&s.docker, Some(&host))
+type StepFuture<'a> = Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>>;
+
+/// One step: `name` goes into the history and SSE, with `detail(work)` as it starts.
+/// The step fails the Deployment by returning an error, after cleaning up what it started.
+struct Step {
+    name: &'static str,
+    detail: fn(&Work) -> String,
+    run: for<'a> fn(&'a Deployment<'a>, &'a mut Work) -> StepFuture<'a>,
+}
+
+/// The steps of every Deployment, in order. `run` announces and times each one.
+const PIPELINE: [Step; 4] = [
+    Step {
+        name: "pulling",
+        detail: |w| w.req.image.clone(),
+        run: pull,
+    },
+    Step {
+        name: "starting",
+        detail: |w| w.spec.digest.clone(),
+        run: start_green,
+    },
+    Step {
+        name: "waiting_ready",
+        detail: |w| format!("GET {} on {}", w.health_path, urls(&w.green).join(", ")),
+        run: wait_green,
+    },
+    Step {
+        name: "draining",
+        detail: |_| "traffic is on the new Version".to_string(),
+        run: switch_version,
+    },
+];
+
+/// List blue, work out the env, then [`PIPELINE`], then remove blue
+async fn run(d: &Deployment<'_>, req: DeployReq) -> Result<DeployRes, Error> {
+    let blue = list_blue(&d.s.docker, d.host).await?;
+    check_env(&req.env)?;
+    // start from the running Version's env (read back from Docker), apply the request's changes
+    let env = merge_env(&kept_env(&d.s.docker, &blue).await?, &req.env);
+    let mut w = Work {
+        health_path: req.health_path.clone().unwrap_or_else(|| "/".to_string()),
+        req,
+        env,
+        spec: Spec::default(),
+        green: Vec::new(),
+        cut: 0,
+    };
+    let mut ms: HashMap<&str, u128> = HashMap::new();
+    for step in &PIPELINE {
+        d.emit(step.name, &(step.detail)(&w));
+        let t = Instant::now();
+        (step.run)(d, &mut w).await?;
+        ms.insert(step.name, t.elapsed().as_millis());
+    }
+    remove_all(&d.s.docker, blue.iter().filter_map(|c| c.id.as_deref())).await;
+    println!("  [deploy] {}: {ms:?} ms, cut {}", d.host, w.cut);
+    Ok(DeployRes {
+        digest: w.spec.digest,
+        replicas: urls(&w.green).iter().map(|u| u.to_string()).collect(),
+        pull_ms: ms["pulling"],
+        start_ms: ms["starting"],
+        ready_ms: ms["waiting_ready"],
+        drain_ms: ms["draining"],
+        cut: w.cut,
+    })
+}
+
+fn urls(green: &[Replica]) -> Vec<&str> {
+    green.iter().map(|r| r.url.as_str()).collect()
+}
+
+/// Running containers of `host` (blue). Stopped ones belong to an earlier failed Deployment,
+/// kept only so their log could be read: removed here.
+async fn list_blue(docker: &Docker, host: &str) -> Result<Vec<ContainerSummary>, Error> {
+    let (blue, stale): (Vec<_>, Vec<_>) = docker::list(docker, Some(host))
         .await?
         .into_iter()
         .partition(|c| c.state == Some(ContainerSummaryStateEnum::RUNNING));
-    // stopped containers of an earlier failed Deployment, kept only so their log could be read
-    remove_all(&s.docker, stale.iter().filter_map(|c| c.id.as_deref())).await;
-    let blue: Vec<String> = blue_cs.iter().filter_map(|c| c.id.clone()).collect();
-    check_env(&req.env)?;
-    // start from the running Version's env (read back from Docker), apply the request's changes
-    let env = merge_env(&kept_env(&s.docker, &blue_cs).await?, &req.env);
+    remove_all(docker, stale.iter().filter_map(|c| c.id.as_deref())).await;
+    Ok(blue)
+}
 
-    s.emit(id, &host, "pulling", &req.image);
-    let spec = docker::pull(&s.docker, &req.image, req.port, |p| {
-        s.progress(id, &host, p)
+fn pull<'a>(d: &'a Deployment<'a>, w: &'a mut Work) -> StepFuture<'a> {
+    Box::pin(async move {
+        w.spec = docker::pull(&d.s.docker, &w.req.image, w.req.port, |p| d.progress(p)).await?;
+        db::set_digest(&d.s.db.lock().unwrap(), d.id, &w.spec.digest)?;
+        Ok(())
     })
-    .await?;
-    db::set_digest(&s.db.lock().unwrap(), id, &spec.digest)?;
-    let pull_ms = t.elapsed().as_millis();
-    let t = Instant::now();
-    s.emit(id, &host, "starting", &spec.digest);
+}
 
-    let mut green: Vec<Replica> = Vec::new();
-    for _ in 0..n {
-        match docker::start_replica(&s.docker, id, &host, &health_path, &spec, &env).await {
-            Ok(r) => green.push(r),
-            Err(e) => {
-                stop_all(&s.docker, green.iter().map(|r| r.id.as_str())).await;
-                return Err(e);
+/// Start the green Replicas; if one fails, stop the ones already started
+fn start_green<'a>(d: &'a Deployment<'a>, w: &'a mut Work) -> StepFuture<'a> {
+    Box::pin(async move {
+        let new = docker::NewReplica {
+            deployment: d.id,
+            host: d.host,
+            health_path: &w.health_path,
+            spec: &w.spec,
+            env: &w.env,
+        };
+        for _ in 0..w.req.replicas.unwrap_or(1).max(1) {
+            match docker::start_replica(&d.s.docker, &new).await {
+                Ok(r) => w.green.push(r),
+                Err(e) => {
+                    stop_all(&d.s.docker, w.green.iter().map(|r| r.id.as_str())).await;
+                    return Err(e);
+                }
             }
         }
-    }
-
-    let start_ms = t.elapsed().as_millis();
-    let t = Instant::now();
-
-    let urls: Vec<&str> = green.iter().map(|r| r.url.as_str()).collect();
-    s.emit(
-        id,
-        &host,
-        "waiting_ready",
-        &format!("GET {health_path} on {}", urls.join(", ")),
-    );
-    let ids: Vec<&str> = green.iter().map(|r| r.id.as_str()).collect();
-    if let Err(e) = wait_ready(&s.docker, &ids, &urls, &health_path).await {
-        // kept stopped, not removed: the next deploy of this host removes them (their log stays readable until then)
-        stop_all(&s.docker, ids.iter().copied()).await;
-        return Err(e.into());
-    }
-    let ready_ms = t.elapsed().as_millis();
-
-    // blue's Route as requests see it now: its Replicas carry the In-flight counters
-    let old_routes = s.router.find_route(&host);
-    s.router.set_route(&host, &health_path, urls.clone()); // Swap here
-    s.emit(id, &host, "draining", "traffic is on the new Version");
-    let t = Instant::now();
-    let cut = match old_routes {
-        // bench controls
-        Some(old) => match std::env::var("MINIPAAS_DRAIN").as_deref() {
-            Ok("none") => old.in_flight(), // remove blue right now after the swap
-            Ok("fixed") => {
-                // fixed wait
-                tokio::time::sleep(Duration::from_secs(3)).await;
-                old.in_flight()
-            }
-            _ => drain(&old, Duration::from_secs(30)).await,
-        },
-        None => 0,
-    };
-    let drain_ms = t.elapsed().as_millis();
-
-    remove_all(&s.docker, blue.iter().map(String::as_str)).await;
-    println!(
-        "  [deploy] {host}: pull {pull_ms} ms, start {start_ms} ms, ready {ready_ms} ms, drain {drain_ms} ms, cut {cut}"
-    );
-
-    Ok(DeployRes {
-        digest: spec.digest,
-        replicas: urls.iter().map(|u| u.to_string()).collect(),
-        pull_ms,
-        start_ms,
-        ready_ms,
-        drain_ms,
-        cut,
+        Ok(())
     })
+}
+
+/// Wait until green is Ready. On failure green is stopped, not removed:
+/// its log stays readable until the next deploy of this host removes it.
+fn wait_green<'a>(d: &'a Deployment<'a>, w: &'a mut Work) -> StepFuture<'a> {
+    Box::pin(async move {
+        let ids: Vec<&str> = w.green.iter().map(|r| r.id.as_str()).collect();
+        if let Err(e) = wait_ready(&d.s.docker, &ids, &urls(&w.green), &w.health_path).await {
+            stop_all(&d.s.docker, ids.iter().copied()).await;
+            return Err(e.into());
+        }
+        Ok(())
+    })
+}
+
+/// Version switch: swap the Route to green, drain blue (removing blue comes after the pipeline)
+fn switch_version<'a>(d: &'a Deployment<'a>, w: &'a mut Work) -> StepFuture<'a> {
+    Box::pin(async move {
+        // blue's Route as requests see it now: its Replicas carry the In-flight counters
+        let old = d.s.router.find_route(d.host);
+        d.s.router.set_route(d.host, &w.health_path, urls(&w.green));
+        if let Some(old) = old {
+            w.cut = drain_blue(&old).await;
+        }
+        Ok(())
+    })
+}
+
+/// `MINIPAAS_DRAIN` = bench controls: `none` removes blue right after the swap, `fixed` waits 3 s
+async fn drain_blue(old: &Route) -> usize {
+    match std::env::var("MINIPAAS_DRAIN").as_deref() {
+        Ok("none") => old.in_flight(),
+        Ok("fixed") => {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            old.in_flight()
+        }
+        _ => drain(old, Duration::from_secs(30)).await,
+    }
 }
 
 /// Draining: wait until blue has no in-flight requests, at most `limit`
@@ -230,8 +319,7 @@ async fn run(s: &AppState, id: i64, host: &str, req: DeployReq) -> Result<Deploy
 async fn drain(old: &Route, limit: Duration) -> usize {
     let deadline = Instant::now() + limit;
     loop {
-        // Sleep first: a request that picked blue just before the swap gets time to register
-        // 50ms polling
+        // first: a request that picked blue just before the swap gets time to register
         tokio::time::sleep(Duration::from_millis(50)).await;
         let n = old.in_flight();
         if n == 0 || Instant::now() >= deadline {
@@ -393,6 +481,67 @@ async fn remove_all(docker: &Docker, ids: impl Iterator<Item = &str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn state() -> Arc<AppState> {
+        Arc::new(AppState {
+            router: Arc::new(Router::new()),
+            docker: Docker::connect_with_local_defaults().unwrap(),
+            deploy_lock: Default::default(),
+            events: tokio::sync::broadcast::channel(16).0,
+            api_key: String::new(),
+            admin_hash: None,
+            sessions: Default::default(),
+            db: Mutex::new(db::open(":memory:").unwrap()),
+        })
+    }
+
+    async fn deploy(s: &Arc<AppState>, host: &str) -> (i64, DeployRes) {
+        let req = DeployReq {
+            image: "traefik/whoami:latest".into(),
+            port: None,
+            health_path: None,
+            replicas: Some(2),
+            env: None,
+        };
+        let (id, handle) = start(s.clone(), host.into(), req).unwrap().unwrap();
+        (id, handle.await.unwrap().unwrap())
+    }
+
+    #[tokio::test]
+    #[ignore = "runs two real deploys of traefik/whoami through Docker"]
+    async fn pipeline_runs_every_step_and_replaces_blue() {
+        let s = state();
+        let host = "pipeline-test.localhost";
+        let (_, first) = deploy(&s, host).await;
+        let (id, second) = deploy(&s, host).await;
+
+        let steps: Vec<String> = db::events(&s.db.lock().unwrap(), id)
+            .unwrap()
+            .iter()
+            .map(|e| e["step"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                "pulling",
+                "starting",
+                "waiting_ready",
+                "draining",
+                "succeeded"
+            ]
+        );
+        assert_eq!(second.replicas.len(), 2);
+        assert_eq!(second.cut, 0);
+        assert!(second.ready_ms > 0 && second.start_ms > 0);
+        let route = s.router.find_route(host).unwrap();
+        assert!(route.next_backend().is_some());
+
+        // blue (the first deploy) is gone; only the second's 2 Replicas run
+        let cs = docker::list(&s.docker, Some(host)).await.unwrap();
+        assert_eq!(cs.len(), 2);
+        assert!(first.replicas.iter().all(|u| !second.replicas.contains(u)));
+        remove_all(&s.docker, cs.iter().filter_map(|c| c.id.as_deref())).await;
+    }
 
     #[test]
     fn env_changes_merge_onto_the_running_env_and_bad_names_are_refused() {

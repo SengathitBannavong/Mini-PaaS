@@ -47,23 +47,20 @@ Ceiling: checks are sequential, so with many Replicas one round can take longer 
 
 ## 6. Deployment (blue-green)
 
-`deploy::run` (`control/deploy.rs`), `docker.rs`
+`deploy::run`, `PIPELINE` (`control/deploy.rs`), `docker.rs`
+
+`run` prepares, then runs `PIPELINE`, a list of `Step { name, detail, run }`. For each step it emits `name` (history + SSE) with `detail`, times it, and stops at the first error. Steps pass their results on in `Work` (spec, green, cut).
 
 ```
-blue  = containers labelled minipaas.host=<host>          (listed before green exists)
+blue  = running containers labelled minipaas.host=<host>  (stopped ones removed)
 env   = blue's env + the request's changes                (see below)
-emit pulling
-spec  = pull(image)                → digest + port         (≤ 300 s, progress ≤ 1/s)
-emit starting
-green = start N containers of spec.digest                  (any error → remove green, fail)
-emit waiting_ready
-wait_ready(green)                  every 100 ms, all 2xx   (≤ 60 s, else remove green, fail)
-old   = router.find_route(host)
-router.set_route(host, green)      ← the swap
-emit draining
-cut   = drain(old, 30 s)
+PIPELINE:
+  pulling        spec = pull(image) → digest + port        (≤ 300 s, progress ≤ 1/s)
+  starting       green = N containers of spec.digest       (any error → stop green, fail)
+  waiting_ready  every 100 ms, all 2xx                      (≤ 60 s, else stop green, fail)
+  draining       old = find_route(host); set_route(host, green) ← the swap; cut = drain(old, 30 s)
 remove blue
-record + emit succeeded / failed
+record + emit succeeded / failed                          (deploy::start)
 ```
 
 - **Version = digest.** The container is created from `repo@sha256:…`, not the tag, so the Version that runs is exactly the one recorded.
@@ -73,7 +70,7 @@ record + emit succeeded / failed
 - **Pull progress**: `PullProgress` sums bytes per layer from Docker's stream; `x/y layers · MB` goes out as a live-only `progress` event, at most once a second.
 - **Failure before the swap** never touches the Routing table or blue. Green is **stopped, not removed**, so its log stays readable; the next deploy of the host (or `recover`) removes it.
 - **Fail fast**: every second each green container is inspected; one that exited fails the Deployment at once instead of after 60 s.
-- **Timings** (`pull_ms` … `drain_ms`) are returned with `?wait=true`; they explain the Route-effective time in the benchmark.
+- **Timings**: one per step (`pull_ms` … `drain_ms`), returned with `?wait=true`; they explain the Route-effective time in the benchmark.
 
 ## 7. Draining
 
@@ -105,7 +102,7 @@ Bench controls (`MINIPAAS_DRAIN`): `none` removes blue right after the swap, `fi
 
 ## 9. Progress events (SSE)
 
-`AppState::emit`, `api::events`
+`Deployment::emit` (`deploy.rs`), `api::events`
 
 - One `tokio::sync::broadcast` channel, capacity 256 messages. Each event is a JSON string `{id, host, step, detail, at}`.
 - `emit` appends the event to the `events` table, then broadcasts it (never waiting for listeners). After a reload the UI loads the recorded log and continues live, skipping events it already has (same `at` and `step`).

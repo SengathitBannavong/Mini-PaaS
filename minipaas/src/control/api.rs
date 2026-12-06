@@ -149,28 +149,32 @@ async fn delete_app(State(s): State<Arc<AppState>>, Path(host): Path<String>) ->
         }
     }
     println!("  [apps] removed {host} ({} containers)", cs.len());
-    // keep it in the history; not sent over SSE (a live `removed` step would read as a running deploy)
+    record_removal(&s, &host, &cs);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// Keep the removal in the history. Not sent over SSE: a live `removed` step would read as a running deploy
+fn record_removal(s: &AppState, host: &str, cs: &[ContainerSummary]) {
     let db = s.db.lock().unwrap();
-    let cur = db::current(&db, &host).ok().flatten();
+    let cur = db::current(&db, host).ok().flatten();
     let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let running = cs
-        .iter()
-        .filter(|c| c.state == Some(ContainerSummaryStateEnum::RUNNING))
-        .count();
-    if let Err(e) = db::removed(
-        &db,
-        &host,
-        cur.as_ref()
+    let r = db::Removal {
+        host,
+        image: cur
+            .as_ref()
             .and_then(|d| d["image"].as_str())
             .unwrap_or("-"),
-        cur.as_ref().and_then(|d| d["digest"].as_str()),
-        running,
-        &at,
-        &format!("containers removed: {}", cs.len()),
-    ) {
+        digest: cur.as_ref().and_then(|d| d["digest"].as_str()),
+        replicas: cs
+            .iter()
+            .filter(|c| c.state == Some(ContainerSummaryStateEnum::RUNNING))
+            .count(),
+        at: &at,
+        detail: &format!("containers removed: {}", cs.len()),
+    };
+    if let Err(e) = db::removed(&db, &r) {
         eprintln!("  [apps] record removal of {host}: {e}");
     }
-    StatusCode::NO_CONTENT.into_response()
 }
 
 /// Host goes into a Docker label filter and the Routing table: keep it a plain domain name
@@ -406,154 +410,131 @@ mod tests {
     use std::net::SocketAddr;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    /// One HTTP/1.1 request over a fresh connection -> (status, body)
-    async fn call(addr: SocketAddr, method: &str, path: &str, key: Option<&str>) -> (u16, String) {
-        let body = if path == "/login" {
-            r#"{"password":"x"}"#
-        } else {
-            r#"{"image":"x:1"}"#
-        };
-        send(addr, method, path, key, body).await
-    }
-
-    async fn send(
+    /// Control plane on a random port with an in-memory db; Docker is never called
+    struct Api {
         addr: SocketAddr,
-        method: &str,
-        path: &str,
-        key: Option<&str>,
-        body: &str,
-    ) -> (u16, String) {
-        let auth = key
-            .map(|k| format!("Authorization: Bearer {k}\r\n"))
-            .unwrap_or_default();
-        let req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: t\r\n{auth}Content-Type: application/json\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
-        s.write_all(req.as_bytes()).await.unwrap();
-        let mut res = String::new();
-        s.read_to_string(&mut res).await.unwrap();
-        let status = res[9..12].parse().unwrap();
-        (status, res.split_once("\r\n\r\n").unwrap().1.to_string())
+        key: String,
+        s: Arc<AppState>,
     }
 
-    /// Control plane on a random port, in-memory db; Docker is never called
-    async fn spawn(key: &str) -> (SocketAddr, Arc<AppState>) {
-        let state = Arc::new(AppState {
-            router: Arc::new(crate::router::Router::new()),
-            docker: bollard::Docker::connect_with_local_defaults().unwrap(), // lazy: no connect here
-            deploy_lock: Default::default(),
-            events: tokio::sync::broadcast::channel(16).0,
-            api_key: key.to_string(),
-            admin_hash: None,
-            sessions: Default::default(),
-            db: std::sync::Mutex::new(db::open(":memory:").unwrap()),
-        });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(axum::serve(listener, app(state.clone())).into_future());
-        (addr, state)
+    impl Api {
+        async fn spawn() -> Api {
+            let key = "k".repeat(32);
+            let s = Arc::new(AppState {
+                router: Arc::new(crate::router::Router::new()),
+                docker: bollard::Docker::connect_with_local_defaults().unwrap(), // lazy: no connect here
+                deploy_lock: Default::default(),
+                events: tokio::sync::broadcast::channel(16).0,
+                api_key: key.clone(),
+                admin_hash: None,
+                sessions: Default::default(),
+                db: std::sync::Mutex::new(db::open(":memory:").unwrap()),
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            tokio::spawn(axum::serve(listener, app(s.clone())).into_future());
+            Api { addr, key, s }
+        }
+
+        /// Request with the right API key and a deploy body
+        async fn call(&self, line: &str) -> u16 {
+            let body = r#"{"image":"x:1"}"#;
+            self.send(line, Some(&self.key), body).await.0
+        }
+
+        /// `line` = "GET /path": one HTTP/1.1 request over a fresh connection -> (status, body)
+        async fn send(&self, line: &str, key: Option<&str>, body: &str) -> (u16, String) {
+            let auth = key
+                .map(|k| format!("Authorization: Bearer {k}\r\n"))
+                .unwrap_or_default();
+            let req = format!(
+                "{line} HTTP/1.1\r\nHost: t\r\n{auth}Content-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let mut c = tokio::net::TcpStream::connect(self.addr).await.unwrap();
+            c.write_all(req.as_bytes()).await.unwrap();
+            let mut res = String::new();
+            c.read_to_string(&mut res).await.unwrap();
+            let status = res[9..12].parse().unwrap();
+            (status, res.split_once("\r\n\r\n").unwrap().1.to_string())
+        }
+
+        async fn get(&self, path: &str) -> (u16, String) {
+            self.send(&format!("GET {path}"), Some(&self.key), "").await
+        }
     }
 
     #[tokio::test]
-    async fn auth_conflict_bad_host_and_recorded_log() {
-        let key = "k".repeat(32);
-        let (addr, s) = spawn(&key).await;
-
-        // no key / wrong key of the same length
-        assert_eq!(call(addr, "GET", "/deployments", None).await.0, 401);
-        assert_eq!(
-            call(addr, "GET", "/deployments", Some(&"x".repeat(32)))
-                .await
-                .0,
-            401
-        );
-        assert_eq!(call(addr, "GET", "/deployments", Some(&key)).await.0, 200);
-
+    async fn needs_the_api_key() {
+        let api = Api::spawn().await;
+        let wrong = "x".repeat(32);
+        assert_eq!(api.send("GET /deployments", None, "").await.0, 401);
+        assert_eq!(api.send("GET /deployments", Some(&wrong), "").await.0, 401);
+        assert_eq!(api.call("GET /deployments").await, 200);
         // login is off without MINIPAAS_ADMIN_HASH
-        assert_eq!(call(addr, "POST", "/login", None).await.0, 404);
+        let pw = r#"{"password":"x"}"#;
+        assert_eq!(api.send("POST /login", None, pw).await.0, 404);
+    }
 
+    #[tokio::test]
+    async fn refuses_bad_host_and_bad_env_name() {
+        let api = Api::spawn().await;
         // host goes into a Docker label filter: only a-z 0-9 . -
-        assert_eq!(
-            call(addr, "POST", "/apps/a_b/deploy", Some(&key)).await.0,
-            400
-        );
+        assert_eq!(api.call("POST /apps/a_b/deploy").await, 400);
+        assert_eq!(api.call("DELETE /apps/a_b").await, 400);
         // env names go to Docker as KEY=VALUE: a bad name is refused before anything starts
         let bad_env = r#"{"image":"x:1","env":{"A-B":"1"}}"#;
+        let key = Some(api.key.as_str());
         assert_eq!(
-            send(
-                addr,
-                "POST",
-                "/apps/a.localhost/deploy",
-                Some(&key),
-                bad_env
-            )
-            .await,
+            api.send("POST /apps/a.localhost/deploy", key, bad_env)
+                .await,
             (400, "bad env name \"A-B\"".into())
         );
+    }
 
-        // a Deployment holds the lock -> the next one gets 409 at once, no queue
-        let held = s.deploy_lock.clone().try_lock_owned().unwrap();
-        assert_eq!(
-            call(addr, "POST", "/apps/a.localhost/deploy", Some(&key))
-                .await
-                .0,
-            409
-        );
+    #[tokio::test]
+    async fn deploy_and_delete_get_409_while_a_deploy_runs() {
+        let api = Api::spawn().await;
+        // no queue: the second one is refused at once
+        let held = api.s.deploy_lock.clone().try_lock_owned().unwrap();
+        assert_eq!(api.call("POST /apps/a.localhost/deploy").await, 409);
+        assert_eq!(api.call("DELETE /apps/a.localhost").await, 409);
         drop(held);
+        assert_eq!(api.call("GET /apps/none.localhost").await, 404);
+    }
 
+    #[tokio::test]
+    async fn records_the_progress_log() {
+        let api = Api::spawn().await;
         // bug: the log lived only in SSE, a reload lost it. emit must record it, in order
-        let id = db::start(&s.db.lock().unwrap(), "a.localhost", "x:1", 1).unwrap();
-        s.emit(id, "a.localhost", "pulling", "x:1");
-        s.emit(id, "a.localhost", "failed", "boom");
-        let (status, body) = call(
-            addr,
-            "GET",
-            &format!("/deployments/{id}/events"),
-            Some(&key),
-        )
-        .await;
+        let id = db::start(&api.s.db.lock().unwrap(), "a.localhost", "x:1", 1).unwrap();
+        let d = deploy::Deployment {
+            s: &api.s,
+            id,
+            host: "a.localhost",
+        };
+        d.emit("pulling", "x:1");
+        d.emit("failed", "boom");
+        let (status, body) = api.get(&format!("/deployments/{id}/events")).await;
         assert_eq!(status, 200);
         let log: Vec<Value> = serde_json::from_str(&body).unwrap();
         let steps: Vec<&str> = log.iter().map(|e| e["step"].as_str().unwrap()).collect();
         assert_eq!(steps, ["pulling", "failed"]);
         assert_eq!(log[1]["detail"], "boom");
         assert!(log[0]["at"].as_str().unwrap().ends_with('Z'));
+    }
 
-        // one Deployment, per-App history
-        assert_eq!(
-            call(addr, "GET", &format!("/deployments/{id}"), Some(&key))
-                .await
-                .0,
-            200
-        );
-        assert_eq!(
-            call(addr, "GET", "/deployments/999", Some(&key)).await.0,
-            404
-        );
-        db::start(&s.db.lock().unwrap(), "b.localhost", "y:1", 1).unwrap();
-        let (_, body) = call(addr, "GET", "/deployments?host=A.localhost", Some(&key)).await;
+    #[tokio::test]
+    async fn history_per_deployment_and_per_app() {
+        let api = Api::spawn().await;
+        let id = db::start(&api.s.db.lock().unwrap(), "a.localhost", "x:1", 1).unwrap();
+        db::start(&api.s.db.lock().unwrap(), "b.localhost", "y:1", 1).unwrap();
+        assert_eq!(api.get(&format!("/deployments/{id}")).await.0, 200);
+        assert_eq!(api.get("/deployments/999").await.0, 404);
+        let (_, body) = api.get("/deployments?host=A.localhost").await;
         let rows: Vec<Value> = serde_json::from_str(&body).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["host"], "a.localhost");
-
-        // an App with no Route -> 404; delete waits for no Deployment (409 while one runs)
-        assert_eq!(
-            call(addr, "GET", "/apps/none.localhost", Some(&key))
-                .await
-                .0,
-            404
-        );
-        let held = s.deploy_lock.clone().try_lock_owned().unwrap();
-        assert_eq!(
-            call(addr, "DELETE", "/apps/a.localhost", Some(&key))
-                .await
-                .0,
-            409
-        );
-        drop(held);
-        assert_eq!(call(addr, "DELETE", "/apps/a_b", Some(&key)).await.0, 400);
     }
 }

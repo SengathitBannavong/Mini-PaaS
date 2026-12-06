@@ -1,6 +1,4 @@
-use bytes::Bytes;
-use http_body_util::combinators::BoxBody;
-use hyper::{Request, Response};
+use crate::router::proxy::{ProxyRequest, ProxyResponse};
 
 pub mod headers;
 pub mod logging;
@@ -17,19 +15,19 @@ pub trait Middleware: Send + Sync {
     /// Called before the request is forwarded to the backend
     /// Return the (possibly modified) request, or return a response
     /// to short-circuit the pipeline and skip the backend entirely
+    #[allow(
+        clippy::result_large_err,
+        reason = "Err = a short-circuit Response, rare; boxing it would allocate for nothing"
+    )]
     fn on_request(
         &self,
-        req: Request<BoxBody<Bytes, hyper::Error>>,
+        req: ProxyRequest,
         ctx: &RequestContext,
-    ) -> Result<Request<BoxBody<Bytes, hyper::Error>>, Response<BoxBody<Bytes, hyper::Error>>>;
+    ) -> Result<ProxyRequest, ProxyResponse>;
 
     /// Called after the response comes back from the backend.
     /// Return the (possibly modified) response.
-    fn on_response(
-        &self,
-        resp: Response<BoxBody<Bytes, hyper::Error>>,
-        _ctx: &RequestContext,
-    ) -> Response<BoxBody<Bytes, hyper::Error>> {
+    fn on_response(&self, resp: ProxyResponse, _ctx: &RequestContext) -> ProxyResponse {
         // Default: pass through unchanged
         resp
     }
@@ -56,11 +54,15 @@ impl MiddlewarePipeline {
     }
 
     /// Process a request through all middleware before forwarding
+    #[allow(
+        clippy::result_large_err,
+        reason = "Err = a short-circuit Response, rare; boxing it would allocate for nothing"
+    )]
     pub fn process_request(
         &self,
-        mut req: Request<BoxBody<Bytes, hyper::Error>>,
+        mut req: ProxyRequest,
         ctx: &RequestContext,
-    ) -> Result<Request<BoxBody<Bytes, hyper::Error>>, Response<BoxBody<Bytes, hyper::Error>>> {
+    ) -> Result<ProxyRequest, ProxyResponse> {
         for mw in &self.middlewares {
             match mw.on_request(req, ctx) {
                 Ok(modified_req) => req = modified_req,
@@ -71,11 +73,7 @@ impl MiddlewarePipeline {
     }
 
     /// Process a response through all middleware in reverse order
-    pub fn process_response(
-        &self,
-        mut resp: Response<BoxBody<Bytes, hyper::Error>>,
-        ctx: &RequestContext,
-    ) -> Response<BoxBody<Bytes, hyper::Error>> {
+    pub fn process_response(&self, mut resp: ProxyResponse, ctx: &RequestContext) -> ProxyResponse {
         for mw in self.middlewares.iter().rev() {
             resp = mw.on_response(resp, ctx);
         }

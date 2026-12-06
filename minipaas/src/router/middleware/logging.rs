@@ -1,17 +1,15 @@
 use crate::router::middleware::Middleware;
 use crate::router::middleware::RequestContext;
-use bytes::Bytes;
-use http_body_util::combinators::BoxBody;
-use hyper::{Request, Response};
+use crate::router::proxy::{ProxyRequest, ProxyResponse};
 
 pub struct LoggingMiddleware;
 
 impl Middleware for LoggingMiddleware {
     fn on_request(
         &self,
-        req: Request<BoxBody<Bytes, hyper::Error>>,
+        req: ProxyRequest,
         ctx: &RequestContext,
-    ) -> Result<Request<BoxBody<Bytes, hyper::Error>>, Response<BoxBody<Bytes, hyper::Error>>> {
+    ) -> Result<ProxyRequest, ProxyResponse> {
         println!(
             "[{}] --> {} {} (from {})",
             chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
@@ -22,11 +20,7 @@ impl Middleware for LoggingMiddleware {
         Ok(req)
     }
 
-    fn on_response(
-        &self,
-        resp: Response<BoxBody<Bytes, hyper::Error>>,
-        ctx: &RequestContext,
-    ) -> Response<BoxBody<Bytes, hyper::Error>> {
+    fn on_response(&self, resp: ProxyResponse, ctx: &RequestContext) -> ProxyResponse {
         let elapsed = ctx.start_time.elapsed();
         println!(
             "[{}] <-- {} ({:.2}ms)",

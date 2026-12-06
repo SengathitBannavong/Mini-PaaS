@@ -2,7 +2,7 @@ mod control;
 mod router;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, combinators::BoxBody};
+use http_body_util::{BodyExt, Full};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
@@ -15,6 +15,7 @@ use crate::control::deploy::AppState;
 use crate::router::middleware::headers::AddHeadersMiddleware;
 use crate::router::middleware::logging::LoggingMiddleware;
 use crate::router::middleware::{MiddlewarePipeline, RequestContext};
+use crate::router::proxy::{ProxyRequest, ProxyResponse};
 use crate::router::{InFlight, Router, health, proxy};
 
 struct Gateway {
@@ -27,69 +28,28 @@ struct Gateway {
 async fn main() -> Result<(), control::docker::Error> {
     // `echo -n 'password' | minipaas hash-password` -> value for MINIPAAS_ADMIN_HASH
     if std::env::args().nth(1).as_deref() == Some("hash-password") {
-        let mut pw = String::new();
-        std::io::stdin().read_line(&mut pw)?;
-        println!(
-            "{}",
-            control::auth::hash_password(pw.trim_end_matches(['\r', '\n']))
-        );
-        return Ok(());
-    }
-    // Configure our routes
-    println!("Configuring routes...");
-    let api_key = std::env::var("MINIPAAS_API_KEY").unwrap_or_default();
-    if api_key.len() < 32 {
-        return Err("set MINIPAAS_API_KEY (at least 32 chars, e.g. `openssl rand -hex 32`)".into());
+        return print_password_hash();
     }
     let router = Arc::new(Router::new());
-    let state = Arc::new(AppState {
-        router: router.clone(),
-        docker: bollard::Docker::connect_with_local_defaults()?,
-        deploy_lock: Default::default(),
-        events: tokio::sync::broadcast::channel(256).0,
-        api_key,
-        admin_hash: std::env::var("MINIPAAS_ADMIN_HASH").ok(),
-        sessions: Default::default(),
-        db: std::sync::Mutex::new(control::db::open(
-            &std::env::var("MINIPAAS_DB").unwrap_or_else(|_| "minipaas.db".to_string()),
-        )?),
-    });
-    if state.admin_hash.is_none() {
-        println!("Browser login disabled: set MINIPAAS_ADMIN_HASH (value from `minipaas hash-password`)");
-    }
+    let state = app_state(router.clone())?;
 
-    // Start background health checks
     println!("Starting health checks...");
     health::start_health_checks(router.clone(), 10);
 
-    // Configure middleware
-    let mut pipeline = MiddlewarePipeline::new();
-    println!("Configuring middleware...");
-    if std::env::var_os("MINIPAAS_ACCESS_LOG").is_some() {
-        pipeline.add(Box::new(LoggingMiddleware));
-    }
-    pipeline.add(Box::new(
-        AddHeadersMiddleware::new()
-            .add_request_header("X-Gateway", "reverse-proxy")
-            .add_response_header("X-Powered-By", "ReverseProxy/0.1"),
-    ));
-
     let gateway = Arc::new(Gateway {
         router,
-        pipeline,
+        pipeline: pipeline(),
         client: proxy::new_client(),
     });
 
     let addr = SocketAddr::from(([127, 0, 0, 1], 3000));
     let listener = TcpListener::bind(addr).await?;
-
     println!("Reverse proxy API Gateway listening on http://{}", addr);
 
     let api_addr = SocketAddr::from(([127, 0, 0, 1], 3001));
     let api_listener = TcpListener::bind(api_addr).await?;
     println!("Control plane API listening on http://{}", api_addr);
 
-    // Rebuild routes from running containers...
     println!("Rebuilding routes from running containers...");
     control::deploy::recover(&state).await?;
 
@@ -98,6 +58,54 @@ async fn main() -> Result<(), control::docker::Error> {
         axum::serve(api_listener, control::api::app(state)).into_future()
     )?;
     Ok(())
+}
+
+fn print_password_hash() -> Result<(), control::docker::Error> {
+    let mut pw = String::new();
+    std::io::stdin().read_line(&mut pw)?;
+    println!(
+        "{}",
+        control::auth::hash_password(pw.trim_end_matches(['\r', '\n']))
+    );
+    Ok(())
+}
+
+/// Control plane state from the MINIPAAS_* environment variables
+fn app_state(router: Arc<Router>) -> Result<Arc<AppState>, control::docker::Error> {
+    let api_key = std::env::var("MINIPAAS_API_KEY").unwrap_or_default();
+    if api_key.len() < 32 {
+        return Err("set MINIPAAS_API_KEY (at least 32 chars, e.g. `openssl rand -hex 32`)".into());
+    }
+    let db_path = std::env::var("MINIPAAS_DB").unwrap_or_else(|_| "minipaas.db".to_string());
+    let state = AppState {
+        router,
+        docker: bollard::Docker::connect_with_local_defaults()?,
+        deploy_lock: Default::default(),
+        events: tokio::sync::broadcast::channel(256).0,
+        api_key,
+        admin_hash: std::env::var("MINIPAAS_ADMIN_HASH").ok(),
+        sessions: Default::default(),
+        db: std::sync::Mutex::new(control::db::open(&db_path)?),
+    };
+    if state.admin_hash.is_none() {
+        println!(
+            "Browser login disabled: set MINIPAAS_ADMIN_HASH (value from `minipaas hash-password`)"
+        );
+    }
+    Ok(Arc::new(state))
+}
+
+fn pipeline() -> MiddlewarePipeline {
+    let mut pipeline = MiddlewarePipeline::new();
+    if std::env::var_os("MINIPAAS_ACCESS_LOG").is_some() {
+        pipeline.add(Box::new(LoggingMiddleware));
+    }
+    pipeline.add(Box::new(
+        AddHeadersMiddleware::new()
+            .add_request_header("X-Gateway", "reverse-proxy")
+            .add_response_header("X-Powered-By", "ReverseProxy/0.1"),
+    ));
+    pipeline
 }
 
 async fn serve(listener: TcpListener, gateway: Arc<Gateway>) -> std::io::Result<()> {
@@ -127,7 +135,7 @@ async fn handle_request(
     req: Request<hyper::body::Incoming>,
     gateway: &Gateway,
     client_ip: std::net::IpAddr,
-) -> Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::Error> {
+) -> Result<ProxyResponse, hyper::Error> {
     let ctx = RequestContext {
         client_ip: client_ip.to_string(),
         start_time: std::time::Instant::now(),
@@ -145,50 +153,48 @@ async fn handle_request(
         .unwrap_or("")
         .to_string();
 
-    // Convert the incomming body to a boxed body for middleware
     let (parts, body) = req.into_parts();
-    let boxed_req = Request::from_parts(parts, body.boxed());
-
-    // Run request middleware
-    let boxed_req = match gateway.pipeline.process_request(boxed_req, &ctx) {
-        Ok(req) => req,
-        Err(response) => return Ok(gateway.pipeline.process_response(response, &ctx)),
+    let req = Request::from_parts(parts, body.boxed());
+    let response = match gateway.pipeline.process_request(req, &ctx) {
+        Ok(req) => forward(gateway, &host, req, client_ip).await?,
+        Err(response) => response,
     };
-
-    // Route and proxy
-    let response = match gateway.router.find_route(&host) {
-        Some(route) => match route.next_backend() {
-            Some(backend) => {
-                let guard = InFlight::new(&backend);
-                let res =
-                    proxy::forward_request(&gateway.client, boxed_req, &backend, client_ip).await?;
-                res.map(|body| {
-                    body.map_frame(move |frame| {
-                        let _ = &guard;
-                        frame
-                    })
-                    .boxed()
-                })
-            }
-            None => {
-                // All backends are down
-                let body = Full::new(Bytes::from(
-                    "503 Service Unavailable\nAll backends are unhealthy.\n",
-                ))
-                .map_err(|never| match never {})
-                .boxed();
-                Response::builder().status(503).body(body).unwrap()
-            }
-        },
-        None => {
-            let body = Full::new(Bytes::from("404 Not Found"))
-                .map_err(|never| match never {})
-                .boxed();
-            Response::builder().status(404).body(body).unwrap()
-        }
-    };
-
     Ok(gateway.pipeline.process_response(response, &ctx))
+}
+
+/// Route by Host, pick a Ready Replica and proxy to it: 404 no Route, 503 no Ready Replica
+async fn forward(
+    gateway: &Gateway,
+    host: &str,
+    req: ProxyRequest,
+    client_ip: std::net::IpAddr,
+) -> Result<ProxyResponse, hyper::Error> {
+    let Some(route) = gateway.router.find_route(host) else {
+        return Ok(text(404, "404 Not Found"));
+    };
+    let Some(backend) = route.next_backend() else {
+        return Ok(text(
+            503,
+            "503 Service Unavailable\nAll backends are unhealthy.\n",
+        ));
+    };
+    let guard = InFlight::new(&backend);
+    let res = proxy::forward_request(&gateway.client, req, &backend, client_ip).await?;
+    // the guard lives in the body: In-flight until its last byte is sent
+    Ok(res.map(|body| {
+        body.map_frame(move |frame| {
+            let _ = &guard;
+            frame
+        })
+        .boxed()
+    }))
+}
+
+fn text(status: u16, body: &'static str) -> ProxyResponse {
+    let body = Full::new(Bytes::from(body))
+        .map_err(|never| match never {})
+        .boxed();
+    Response::builder().status(status).body(body).unwrap()
 }
 
 #[cfg(test)]

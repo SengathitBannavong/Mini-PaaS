@@ -8,6 +8,10 @@ use hyper_util::{
 
 use crate::router::Backend;
 
+pub type Body = BoxBody<Bytes, hyper::Error>;
+pub type ProxyRequest = Request<Body>;
+pub type ProxyResponse = Response<Body>;
+
 /// Keeps idle keep-alive connections to backends and reuses them.
 pub type HttpClient = Client<HttpConnector, BoxBody<Bytes, hyper::Error>>;
 
@@ -17,10 +21,10 @@ pub fn new_client() -> HttpClient {
 
 pub async fn forward_request(
     client: &HttpClient,
-    req: Request<BoxBody<Bytes, hyper::Error>>,
+    req: ProxyRequest,
     backend: &Backend,
     client_ip: std::net::IpAddr,
-) -> Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::Error> {
+) -> Result<ProxyResponse, hyper::Error> {
     let (mut parts, body) = req.into_parts();
 
     // The pooled client needs an absolute URI

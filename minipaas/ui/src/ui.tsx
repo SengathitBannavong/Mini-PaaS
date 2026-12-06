@@ -1,6 +1,6 @@
 // Types and pieces shared by the pages
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { STEPS, duration, shortDigest, stepClasses, time, type Ev } from './progress.ts'
+import { STEPS, STEP_LABEL, duration, shortDigest, stepClasses, time, type Ev } from './progress.ts'
 
 export type Replica = { url: string; ready: boolean }
 export type Deployment = {
@@ -12,10 +12,6 @@ export type App = {
   env_keys: string[]; current: Deployment | null; last: Deployment | null
 }
 
-export const STEP_LABEL: Record<string, string> = {
-  pulling: 'Tải image', starting: 'Khởi chạy', waiting_ready: 'Chờ sẵn sàng',
-  draining: 'Chuyển tải', succeeded: 'Hoàn tất', failed: 'Thất bại', removed: 'Đã xoá ứng dụng',
-}
 const STEP_BADGE: Record<string, string> = { succeeded: 'tt-badge--success', failed: 'tt-badge--danger' }
 const STATUS: Record<string, [string, string]> = {
   succeeded: ['Thành công', 'tt-badge--success'],

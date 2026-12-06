@@ -1,4 +1,5 @@
 use crate::router::middleware::Middleware;
+use crate::router::proxy::{ProxyRequest, ProxyResponse};
 
 pub struct AddHeadersMiddleware {
     request_headers: Vec<(String, String)>,
@@ -29,12 +30,9 @@ impl AddHeadersMiddleware {
 impl Middleware for AddHeadersMiddleware {
     fn on_request(
         &self,
-        mut req: hyper::Request<http_body_util::combinators::BoxBody<bytes::Bytes, hyper::Error>>,
+        mut req: ProxyRequest,
         _ctx: &super::RequestContext,
-    ) -> Result<
-        hyper::Request<http_body_util::combinators::BoxBody<bytes::Bytes, hyper::Error>>,
-        hyper::Response<http_body_util::combinators::BoxBody<bytes::Bytes, hyper::Error>>,
-    > {
+    ) -> Result<ProxyRequest, ProxyResponse> {
         for (name, value) in &self.request_headers {
             req.headers_mut().insert(
                 hyper::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
@@ -44,11 +42,7 @@ impl Middleware for AddHeadersMiddleware {
         Ok(req)
     }
 
-    fn on_response(
-        &self,
-        mut resp: hyper::Response<http_body_util::combinators::BoxBody<bytes::Bytes, hyper::Error>>,
-        _ctx: &super::RequestContext,
-    ) -> hyper::Response<http_body_util::combinators::BoxBody<bytes::Bytes, hyper::Error>> {
+    fn on_response(&self, mut resp: ProxyResponse, _ctx: &super::RequestContext) -> ProxyResponse {
         for (name, value) in &self.response_headers {
             resp.headers_mut().insert(
                 hyper::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),

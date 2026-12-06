@@ -19,6 +19,7 @@ pub struct Replica {
 }
 
 /// What a deploy asks for, after defaults are filled in
+#[derive(Default)]
 pub struct Spec {
     pub digest: String,
     pub port: u16,
@@ -163,38 +164,19 @@ fn repo_of(image: &str) -> &str {
     }
 }
 
-/// Start one container of `spec` for `host` on the default bridge network
-pub async fn start_replica(
-    docker: &Docker,
-    deployment: i64,
-    host: &str,
-    health_path: &str,
-    spec: &Spec,
-    env: &[String],
-) -> Result<Replica, Error> {
-    let body = ContainerCreateBody {
-        image: Some(spec.digest.clone()),
-        env: (!env.is_empty()).then(|| env.to_vec()),
-        // labels are the source of truth for running Replicas (ADR 0003)
-        labels: Some(HashMap::from([
-            ("minipaas.host".to_string(), host.to_string()),
-            ("minipaas.port".to_string(), spec.port.to_string()),
-            ("minipaas.health_path".to_string(), health_path.to_string()),
-            (ENV_KEYS.to_string(), env_names(env).join(",")),
-            // which Deployment made it: its log can be fetched from the Deployment page
-            (DEPLOYMENT.to_string(), deployment.to_string()),
-        ])),
-        // bench: same CPUs as the other systems app gets (e.g. "4-7") unset = no limit
-        host_config: Some(HostConfig {
-            cpuset_cpus: std::env::var("MINIPAAS_REPLICA_CPUS")
-                .ok()
-                .filter(|s| !s.is_empty()),
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
+/// Everything one new Replica is created from
+pub struct NewReplica<'a> {
+    pub deployment: i64,
+    pub host: &'a str,
+    pub health_path: &'a str,
+    pub spec: &'a Spec,
+    pub env: &'a [String],
+}
+
+/// Start one container on the default bridge network
+pub async fn start_replica(docker: &Docker, r: &NewReplica<'_>) -> Result<Replica, Error> {
     let id = docker
-        .create_container(None::<CreateContainerOptions>, body)
+        .create_container(None::<CreateContainerOptions>, container_body(r))
         .await?
         .id;
     docker
@@ -204,12 +186,39 @@ pub async fn start_replica(
     let info = docker
         .inspect_container(&id, None::<InspectContainerOptions>)
         .await?;
-    match replica_url(&info, spec.port) {
+    match replica_url(&info, r.spec.port) {
         Some(url) => Ok(Replica { id, url }),
         None => {
             remove(docker, &id).await.ok();
             Err("container has no IP on bridge".into())
         }
+    }
+}
+
+fn container_body(r: &NewReplica) -> ContainerCreateBody {
+    ContainerCreateBody {
+        image: Some(r.spec.digest.clone()),
+        env: (!r.env.is_empty()).then(|| r.env.to_vec()),
+        // labels are the source of truth for running Replicas (ADR 0003)
+        labels: Some(HashMap::from([
+            ("minipaas.host".to_string(), r.host.to_string()),
+            ("minipaas.port".to_string(), r.spec.port.to_string()),
+            (
+                "minipaas.health_path".to_string(),
+                r.health_path.to_string(),
+            ),
+            (ENV_KEYS.to_string(), env_names(r.env).join(",")),
+            // which Deployment made it: its log can be fetched from the Deployment page
+            (DEPLOYMENT.to_string(), r.deployment.to_string()),
+        ])),
+        // bench: same CPUs as the other systems app gets (e.g. "4-7") unset = no limit
+        host_config: Some(HostConfig {
+            cpuset_cpus: std::env::var("MINIPAAS_REPLICA_CPUS")
+                .ok()
+                .filter(|s| !s.is_empty()),
+            ..Default::default()
+        }),
+        ..Default::default()
     }
 }
 
@@ -363,9 +372,14 @@ mod tests {
         assert!(spec.digest.contains("@sha256:"));
         assert_eq!(spec.port, 80); // from EXPOSE
 
-        let r = start_replica(&docker, 0, "t.localhost", "/", &spec, &[])
-            .await
-            .unwrap();
+        let new = NewReplica {
+            deployment: 0,
+            host: "t.localhost",
+            health_path: "/",
+            spec: &spec,
+            env: &[],
+        };
+        let r = start_replica(&docker, &new).await.unwrap();
         let b = crate::router::Backend::new(&r.url);
         let mut ready = false;
         for _ in 0..50 {

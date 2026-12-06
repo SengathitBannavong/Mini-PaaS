@@ -63,8 +63,8 @@ cd ui && npm run build         # also type-checks (tsc -b)
 
 ### Add a Deployment step
 
-1. Do the work in `deploy::run`; call `s.emit(id, &host, "<step>", detail)` before it.
-2. UI: add the step to `STEPS` (`ui/src/progress.ts`) and `STEP_LABEL` (`ui/src/ui.tsx`).
+1. Write `fn <step>(d, w) -> StepFuture` in `deploy.rs` (clean up what it started on error) and add a `Step` to `PIPELINE`; `run` announces and times it.
+2. UI: add the step to `STEPS` and `STEP_LABEL` (`ui/src/progress.ts`).
 3. Update the step table in [api.md](api.md#get-events) and [algorithms.md](algorithms.md#6-deployment-blue-green).
 
 ### Add a Router middleware
