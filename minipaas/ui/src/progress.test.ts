@@ -1,7 +1,7 @@
 // node --test (npm test): no test framework needed
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mergeEvent, parseEnv, runningId, stepClasses, type Ev } from './progress.ts'
+import { appLink, envChanges, syncVars, mergeEvent, parseEnv, parseRoute, runningId, stepClasses, stepTimes, type Ev } from './progress.ts'
 
 const ev = (id: number, step: string, at: string): Ev => ({ id, host: 'a.localhost', step, detail: '', at })
 
@@ -46,4 +46,47 @@ test('parseEnv: KEY=VALUE lines, value keeps = and spaces, bad lines name their 
     assert.ok('error' in parseEnv(`OK=1\n${bad}`), bad)
     assert.match((parseEnv(`OK=1\n${bad}`) as { error: string }).error, /dòng 2/)
   }
+})
+
+test('parseRoute: the 4 pages, unknown hash -> apps', () => {
+  assert.deepEqual(parseRoute(''), { page: 'apps' })
+  assert.deepEqual(parseRoute('#/'), { page: 'apps' })
+  assert.deepEqual(parseRoute('#/deploy'), { page: 'deploy', host: '', image: '' })
+  assert.deepEqual(parseRoute('#/deploy?host=a.localhost&image=x%40sha256%3A1'), { page: 'deploy', host: 'a.localhost', image: 'x@sha256:1' })
+  assert.deepEqual(parseRoute('#/apps/a.localhost'), { page: 'app', host: 'a.localhost' })
+  assert.deepEqual(parseRoute('#/deployments/12'), { page: 'deployment', id: 12 })
+  assert.deepEqual(parseRoute('#/deployments/x'), { page: 'apps' })
+  assert.deepEqual(parseRoute('#/nope'), { page: 'apps' })
+})
+
+test('appLink only for hosts that resolve to this machine; stepTimes measures to the next event', () => {
+  assert.equal(appLink('a.localhost'), 'http://a.localhost:3000/')
+  assert.equal(appLink('example.com'), undefined)
+  const at = (s: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, s)).toISOString()
+  const ev = (step: string, s: number): Ev => ({ id: 1, host: 'h', step, detail: '', at: at(s) })
+  assert.deepEqual(stepTimes([ev('pulling', 0), ev('starting', 2), ev('succeeded', 5)]),
+    [{ step: 'pulling', ms: 2000 }, { step: 'starting', ms: 3000 }, { step: 'succeeded', ms: undefined }])
+})
+
+test('envChanges: kept rows send nothing, edits set, removals send null, bad or doubled names fail', () => {
+  const v = (name: string, value: string, existing: boolean, mode: 'keep' | 'edit' | 'remove') => ({ name, value, existing, mode })
+  assert.deepEqual(envChanges([v('A', '', true, 'keep'), v('', '', false, 'edit')]), {})
+  assert.deepEqual(
+    envChanges([v('A', '', true, 'keep'), v('B', 'x=y', true, 'edit'), v('C', '', true, 'remove'), v(' NEW ', '', false, 'edit')]),
+    { env: { B: 'x=y', C: null, NEW: '' } },
+  )
+  assert.ok('error' in envChanges([v('1X', 'v', false, 'edit')]))
+  assert.ok('error' in envChanges([v('A', '1', false, 'edit'), v('A', '2', false, 'edit')]))
+})
+
+test('syncVars: rows follow the App env names, typed rows survive, a deployed name becomes existing', () => {
+  const keep = (name: string) => ({ name, value: '', existing: true, mode: 'keep' as const })
+  const typed = (name: string, value: string) => ({ name, value, existing: false, mode: 'edit' as const })
+  const blank = typed('', '')
+  assert.deepEqual(syncVars([blank], ['A']), [keep('A'), blank])
+  const removing = { ...keep('A'), mode: 'remove' as const }
+  assert.deepEqual(syncVars([removing, typed('N', '1')], ['A', 'B']), [removing, keep('B'), typed('N', '1')])
+  // after a deploy that added N, N is an existing var; another App (no keys) drops A
+  assert.deepEqual(syncVars([keep('A'), typed('N', '1')], ['A', 'N']), [keep('A'), keep('N'), blank])
+  assert.deepEqual(syncVars([keep('A')], []), [blank])
 })

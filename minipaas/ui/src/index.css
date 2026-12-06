@@ -38,3 +38,38 @@ tr:last-child td { border-bottom: 0; }
 .pick:hover td { background: var(--secondary); }
 .picked td { background: var(--accent); }
 textarea.tt-input { padding: 8px 12px; resize: vertical; }
+.form-row3 { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 12px; }
+a { color: var(--primary); text-decoration: none; }
+a.tt-btn { text-decoration: none; }
+.brand { color: inherit; }
+.tab { padding: 6px 12px; border-radius: var(--radius-md); color: var(--muted-foreground); font-weight: 500; }
+.tab:hover { background: var(--secondary); }
+.tab--on { background: var(--accent); color: var(--foreground); }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 10px 24px; margin: 0; }
+.facts dt { color: var(--muted-foreground); font: 500 13px/20px var(--font-sans); }
+.facts dd { margin: 0; min-width: 0; word-break: break-all; }
+.pull { margin: -4px 0 8px; }
+@media (max-width: 560px) { .facts { grid-template-columns: 1fr; gap: 2px; } .facts dd { margin-bottom: 8px; } .form-row3 { grid-template-columns: 1fr 1fr; } }
+
+/* env editor: rows in one bordered box (after Vercel's) */
+.env { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+.env-row { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.env-row:last-child { border-bottom: 0; }
+.env-head { display: grid; grid-template-columns: auto 1fr auto auto; gap: 12px; align-items: center; }
+.env-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border); font: 500 11px/1 var(--font-mono, monospace); color: var(--muted-foreground); }
+.env-name { display: grid; min-width: 0; word-break: break-all; }
+.env-mask { color: var(--muted-foreground); letter-spacing: 1px; }
+.env-removed .env-name .mono { text-decoration: line-through; color: var(--muted-foreground); }
+.env-edit { display: grid; grid-template-columns: 1fr 1.4fr auto auto; gap: 12px; align-items: start; background: var(--secondary); }
+/* one line tall like the name box (drag the corner for long values) */
+.env-edit textarea { box-sizing: border-box; height: 42px; min-height: 42px; padding: 10px 12px; line-height: 20px; }
+/* label (20px) + field gap (6px), then centred on the 40px box */
+.env-x { margin-top: 26px; height: 42px; width: 42px; padding: 0; justify-content: center; }
+.env-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.btn-sm { padding: 4px 10px; min-height: 0; font-size: 13px; }
+@media (max-width: 560px) { .env-head { grid-template-columns: auto 1fr; } .env-mask { display: none; } .env-edit { grid-template-columns: 1fr auto auto; } .env-edit .tt-field:nth-child(2) { grid-column: 1 / -1; grid-row: 2; } }
+.form .tt-small { overflow-wrap: anywhere; } /* digests are one long word */
+.env-eye { width: auto; padding: 0 10px; }
+/* hide typed secrets like a password field; a browser without text-security shows plain text */
+.masked { -webkit-text-security: disc; text-security: disc; }
+.clog { margin: 4px 0 0; padding: 10px 12px; max-height: 360px; overflow: auto; background: var(--foreground); color: var(--card); border-radius: var(--radius-md); font: var(--text-mono); font-size: 12px; white-space: pre-wrap; word-break: break-all; }
