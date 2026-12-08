@@ -34,6 +34,8 @@ test('runningId: from history, or from a live log that has not ended', () => {
   assert.equal(runningId([{ id: 2, status: 'running' }, { id: 1, status: 'failed' }], []), 2)
   // just after 202: the live log is ahead of the history refresh
   assert.equal(runningId([{ id: 1, status: 'succeeded' }], [ev(2, 'pulling', 't3')]), 2)
+  // after a reload the latest row can be an App deletion: its log ends with 'removed'
+  assert.equal(runningId([{ id: 3, status: 'removed' }], [ev(3, 'removed', 't4')]), undefined)
 })
 
 test('parseEnv: KEY=VALUE lines, value keeps = and spaces, bad lines name their number', () => {

@@ -35,7 +35,7 @@ export function stepClasses(events: Ev[]): string[] {
 export function runningId(history: { id: number; status: string }[], events: Ev[]): number | undefined {
   const last = events.at(-1)
   return history.find((d) => d.status === 'running')?.id
-    ?? (last && last.step !== 'succeeded' && last.step !== 'failed' ? last.id : undefined)
+    ?? (last && !isDone(last) ? last.id : undefined)
 }
 
 /** Deploy form env box -> {"KEY": "value"}. One KEY=VALUE per line; blank lines and # comments skipped.
@@ -142,4 +142,5 @@ export function pasteVars(vars: EnvVar[], i: number, text: string): EnvVar[] | n
 }
 
 /** The Deployment this event belongs to has ended */
-export const isDone = (ev?: Ev) => ev?.step === 'succeeded' || ev?.step === 'failed'
+/** The log has ended: a deploy finished, or the row is an App deletion (`removed`, never running). */
+export const isDone = (ev?: Ev) => ev?.step === 'succeeded' || ev?.step === 'failed' || ev?.step === 'removed'
