@@ -7,6 +7,7 @@ Start with the [project README](../README.md) (what it is, how to run it), then 
 | [modules.md](modules.md) | which file does what |
 | [algorithms.md](algorithms.md) | routing, load balancing, health checks, deploy, draining, SSE |
 | [api.md](api.md) | every endpoint, body and status code |
+| [cli.md](cli.md) | the `minipaas` command line |
 | [security.md](security.md) | API key, password, sessions, app secrets, known gaps |
 | [configuration.md](configuration.md) | environment variables, ports, files |
 | [development.md](development.md) | setup, tests, conventions, commits |

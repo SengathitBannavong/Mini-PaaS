@@ -1,3 +1,4 @@
+mod cli;
 mod control;
 mod router;
 
@@ -26,9 +27,12 @@ struct Gateway {
 
 #[tokio::main]
 async fn main() -> Result<(), control::docker::Error> {
-    // `echo -n 'password' | minipaas hash-password` -> value for MINIPAAS_ADMIN_HASH
-    if std::env::args().nth(1).as_deref() == Some("hash-password") {
-        return print_password_hash();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        None | Some("serve") => {}
+        // `echo -n 'password' | minipaas hash-password` -> value for MINIPAAS_ADMIN_HASH
+        Some("hash-password") => return print_password_hash(),
+        Some(_) => std::process::exit(cli::main(&args).await),
     }
     let router = Arc::new(Router::new());
     let state = app_state(router.clone())?;

@@ -31,14 +31,12 @@ Open http://127.0.0.1:3001/ and log in. Other settings: [configuration](docs/con
 ### Deploy from the command line
 
 ```sh
-API=http://127.0.0.1:3001; AUTH="Authorization: Bearer $MINIPAAS_API_KEY"
-
-curl -X POST "$API/apps/app.localhost/deploy?wait=true" -H "$AUTH" -H 'Content-Type: application/json' \
-     -d '{"image":"traefik/whoami:latest","replicas":2}'
+target/release/minipaas login                              # paste the API key (not echoed)
+target/release/minipaas deploy app.localhost traefik/whoami:latest --replicas 2
 curl -H 'Host: app.localhost' http://127.0.0.1:3000/      # through the router
 ```
 
-Body fields (`port`, `health_path`, `env`, …) and every endpoint: [API](docs/api.md).
+Every command (`apps`, `logs`, `history`, `rollback`, `delete`): [CLI](docs/cli.md). The same over HTTP: [API](docs/api.md).
 
 ### When a deploy fails
 
@@ -46,8 +44,8 @@ The running Version keeps serving. The UI shows the failing step and why, e.g. `
 
 ## Status
 
-- [x] M1 Host router · M2 control plane · M3 health checks + load balancing · M4 blue-green + draining · M5 benchmark ([results](bench/results/)) · M7 auth
-- [ ] M6 admin UI (works; closing) · stretch: TLS, CLI, public demo URL
+- [x] M1 Host router · M2 control plane · M3 health checks + load balancing · M4 blue-green + draining · M5 benchmark ([results](bench/results/)) · M7 auth · CLI
+- [ ] M6 admin UI (works; closing) · stretch: TLS, public demo URL
 
 Limits by design: one node, stateless HTTP/1.1 apps only (databases run outside: [databases](docs/databases.md)), no WebSocket. All docs: [docs/](docs/README.md).
 

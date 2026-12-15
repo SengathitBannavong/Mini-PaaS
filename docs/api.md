@@ -87,7 +87,7 @@ curl -X POST "http://127.0.0.1:3001/apps/app.localhost/deploy" \
      -d '{"image":"myorg/api:1.5","env":{"LOG_LEVEL":"debug","OLD_FLAG":null}}'
 ```
 
-To roll back, deploy an earlier digest: `"image": "myorg/api@sha256:…"` (from `/deployments`).
+To roll back, deploy an earlier digest: `"image": "myorg/api@sha256:…"` (from `/deployments`), or `minipaas rollback` ([cli.md](cli.md)).
 
 ## `GET /apps`
 
@@ -194,7 +194,7 @@ Every progress event of Deployment `id`, oldest first, in the same shape as [`/e
 
 Server-Sent Events (`Content-Type: text/event-stream`). One `data:` line per event, a JSON object:
 
-```
+```text
 data: {"id":1,"host":"app.localhost","step":"pulling","detail":"localhost:5000/testapp:v1","at":"2026-12-02T16:34:07.120Z"}
 ```
 

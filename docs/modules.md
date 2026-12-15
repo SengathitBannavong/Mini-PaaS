@@ -8,7 +8,8 @@ Dependency direction: `main` → `control` → `router`. `router` knows nothing 
 
 | File | Does | Main items |
 |---|---|---|
-| `src/main.rs` | Start-up: check env, build `AppState`, start health checks, bind `:3000` and `:3001`, `recover`, serve. `minipaas hash-password` sub-command | `handle_request` (middleware), `forward`: Route → Replica → `InFlight` guard → proxy |
+| `src/main.rs` | Start-up: check env, build `AppState`, start health checks, bind `:3000` and `:3001`, `recover`, serve. `minipaas hash-password` sub-command; any other sub-command goes to `cli` | `handle_request` (middleware), `forward`: Route → Replica → `InFlight` guard → proxy |
+| `src/cli.rs` | Command line client of the API ([cli.md](cli.md)) | `run` (sub-commands), `Api` (URL + key from env or `~/.config/minipaas/credentials`), `deploy` (polls the events), `rollback` |
 | `src/router/mod.rs` | The Routing table | `Router` (`set_route` swaps one host, `find_route`, `remove_route`), `Route` (`next_backend` round-robin, `in_flight`), `Backend` = Replica, `InFlight` RAII guard |
 | `src/router/proxy.rs` | Pooled keep-alive client | `forward_request`: drop hop-by-hop headers, set `X-Forwarded-For`, `502` on connect error |
 | `src/router/health.rs` | Health checks every 10 s | `check_backend`: `GET path`, `2xx` within 3 s (also used by deploys) |
