@@ -11,6 +11,8 @@ Everything `minipaas` reads, and every file it writes. There is no config file: 
 | `MINIPAAS_DB` | no | `minipaas.db` (working directory) | SQLite file for Deployment history; created if missing |
 | `MINIPAAS_ACCESS_LOG` | no | off | Any value: log every request the Router proxies |
 
+Read by the [CLI](cli.md) only: `MINIPAAS_URL` (default `http://127.0.0.1:3001`) and `MINIPAAS_API_KEY`; both override the file `minipaas login` writes.
+
 Used only by the benchmark (`bench/bench.sh` sets them):
 
 | Variable | Meaning |
@@ -66,5 +68,6 @@ Fixed in `main.rs`; both bind to localhost only.
 |---|---|---|
 | `$MINIPAAS_DB` (`minipaas.db`) | `minipaas` | Deployment history (git-ignored: `*.db`) |
 | `minipaas/ui/dist/` | `npm run build` | Built UI; embedded into release builds (git-ignored) |
+| `~/.config/minipaas/credentials` | `minipaas login` | API URL and key for the CLI, mode 0600; `minipaas logout` deletes it |
 | `minipaas/.env` | you | Local settings (git-ignored) |
 | `minipaas/.env.example` | repo | Template for `.env` |

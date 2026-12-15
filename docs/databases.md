@@ -24,8 +24,12 @@ docker run -d --name db --restart unless-stopped \
 
 - The volume keeps the data across restarts and upgrades of the container.
 - `-p 172.17.0.1:5432:5432` publishes the port only on the Docker bridge gateway: containers can reach it, the outside network cannot.
-- `172.17.0.1` is the host's address on the default `bridge`; check yours with `docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'`.
+- `172.17.0.1` is the host's address on the default `bridge`; check yours with the command below.
 - Do not give it a `minipaas.host` label: minipaas would treat it as an App and remove it at start-up.
+
+```sh
+docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'
+```
 
 ## Point the App at it
 

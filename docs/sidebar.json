@@ -1,0 +1,33 @@
+[
+  { "text": "Use", "items": [
+    { "text": "Configuration", "link": "configuration" },
+    { "text": "Command line", "link": "cli" },
+    { "text": "API", "link": "api" },
+    { "text": "Databases with an App", "link": "databases" }
+  ] },
+  { "text": "How it works", "items": [
+    { "text": "Glossary", "link": "CONTEXT" },
+    { "text": "Modules", "link": "modules" },
+    { "text": "Algorithms", "link": "algorithms" },
+    { "text": "Security", "link": "security" }
+  ] },
+  { "text": "Develop", "items": [
+    { "text": "Development", "link": "development" },
+    { "text": "Benchmarking", "link": "benchmarking" }
+  ] },
+  { "text": "Decisions", "collapsed": true, "items": [
+    { "text": "0001 One process", "link": "adr/0001-router-and-control-plane-in-one-process" },
+    { "text": "0002 Container IP on bridge", "link": "adr/0002-route-to-container-ip-on-bridge" },
+    { "text": "0003 Docker labels", "link": "adr/0003-docker-labels-are-the-source-of-truth" },
+    { "text": "0004 Cookie + API key", "link": "adr/0004-session-cookie-plus-api-key" },
+    { "text": "0005 Async deploy + SSE", "link": "adr/0005-async-deploy-sse-and-embedded-ui" },
+    { "text": "0006 App env in Docker", "link": "adr/0006-app-env-kept-in-docker" }
+  ] },
+  { "text": "Post-mortems", "collapsed": true, "items": [
+    { "text": "Untagged image pulls every tag", "link": "postmortems/2026-12-02-untagged-image-pulls-every-tag" }
+  ] },
+  { "text": "Project", "collapsed": true, "items": [
+    { "text": "Proposal", "link": "proposal" },
+    { "text": "Proposal (Tiếng Việt)", "link": "proposal.vi" }
+  ] }
+]

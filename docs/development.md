@@ -41,14 +41,14 @@ cargo test -- --ignored        # also the Docker test (pulls traefik/whoami, nee
 cd ui && npm test              # UI logic (node --test, no framework)
 ```
 
-Every change to logic gets one small test next to the code, the smallest thing that fails if the logic breaks; a bug fix gets a test that fails without it, and a bug worth remembering a [post-mortem](README.md#post-mortems). The full Version-switch check is the benchmark.
+Every change to logic gets one small test next to the code, the smallest thing that fails if the logic breaks; a bug fix gets a test that fails without it, and a bug worth remembering a [post-mortem](postmortems/2026-12-02-untagged-image-pulls-every-tag.md). The full Version-switch check is the benchmark.
 
 ## Lint and format
 
 ```sh
 cd minipaas
 cargo fmt
-cargo clippy                   # 4 known warnings in router/middleware/mod.rs; add no new ones
+cargo clippy --all-targets     # no warnings; keep it that way
 cd ui && npm run lint          # oxlint
 cd ui && npm run build         # also type-checks (tsc -b)
 ```
@@ -89,7 +89,7 @@ The theme lives in `ui/src/theme/` (copied from TeamTrace theme v0.1.0). Use its
 
 ### Commits
 
-```
+```text
 type(scope) summary in imperative, with the milestone if any (closes #N)
 
 Optional body: what and why, wrapped at ~72 chars.

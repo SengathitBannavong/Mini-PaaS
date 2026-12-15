@@ -1,5 +1,7 @@
 # Benchmarking
 
+How to measure a Version switch on Mini PaaS, Nginx and Traefik with `bench/bench.sh`, and where the results go.
+
 ## Requirements
 
 Linux, Docker, Rust, [vegeta](https://github.com/tsenart/vegeta), `jq`, `python3`, images `nginx:1.27` and `traefik:v3.6.25`.

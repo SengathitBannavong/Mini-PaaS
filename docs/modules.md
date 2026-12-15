@@ -1,6 +1,6 @@
 # Modules
 
-Which file does what. Paths are relative to `minipaas/`. How the parts work together: [ARCHITECTURE.md](../ARCHITECTURE.md); how each algorithm works: [algorithms.md](algorithms.md).
+Which file does what. Paths are relative to `minipaas/`. How the parts work together: [ARCHITECTURE.md](https://github.com/SengathitBannavong/Mini-PaaS/blob/main/ARCHITECTURE.md); how each algorithm works: [algorithms.md](algorithms.md).
 
 Dependency direction: `main` → `control` → `router`. `router` knows nothing about Docker, SQLite or auth. Tests sit next to the code they check (`#[cfg(test)]`, `ui/src/progress.test.ts`).
 

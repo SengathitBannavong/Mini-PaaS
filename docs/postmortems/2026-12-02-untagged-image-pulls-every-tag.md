@@ -21,7 +21,7 @@ From the admin UI: Host `testdb`, Image `postgres`, Replicas 1.
 - Two more deploys at 23:26:00 and 23:27:14 → `409 Conflict` ("another deploy is running").
 - SQLite afterwards:
 
-```
+```text
 1|testdb|postgres||failed|pull timed out after 300 s|2026-12-02T16:24:51.739Z|2026-12-02T16:29:51.752Z
 ```
 

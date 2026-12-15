@@ -33,6 +33,7 @@ Why both, and why not JWT: [ADR 0004](adr/0004-session-cookie-plus-api-key.md).
 - Compared in constant time: every byte is XOR-ed even after a mismatch, so timing does not reveal how many leading bytes were right.
 - Never shipped to the browser: the UI uses the session cookie only.
 - Rotate: change the variable and restart. There is one key; every client must be updated.
+- The [CLI](cli.md) keeps it in plain text in `~/.config/minipaas/credentials`, protected only by file mode 0600 (like `~/.docker/config.json`). In CI pass `MINIPAAS_API_KEY` instead.
 
 ## Admin password
 

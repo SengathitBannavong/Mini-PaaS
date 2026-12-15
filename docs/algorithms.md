@@ -51,7 +51,7 @@ Ceiling: checks are sequential, so with many Replicas one round can take longer 
 
 `run` prepares, then runs `PIPELINE`, a list of `Step { name, detail, run }`. For each step it emits `name` (history + SSE) with `detail`, times it, and stops at the first error. Steps pass their results on in `Work` (spec, green, cut).
 
-```
+```text
 blue  = running containers labelled minipaas.host=<host>  (stopped ones removed)
 env   = blue's env + the request's changes                (see below)
 PIPELINE:
@@ -76,7 +76,7 @@ record + emit succeeded / failed                          (deploy::start)
 
 `deploy::drain`
 
-```
+```text
 deadline = now + 30 s
 loop:
     sleep 50 ms            ← first, so a request that picked blue just before the swap has registered
@@ -84,7 +84,7 @@ loop:
     if n == 0 or now ≥ deadline: return n     (n = requests cut, reported as `cut`)
 ```
 
-After it returns, blue's containers are removed; any request still running on them fails. Requests longer than 30 s are therefore cut ([limitation](../ARCHITECTURE.md#limitations)).
+After it returns, blue's containers are removed; any request still running on them fails. Requests longer than 30 s are therefore cut ([limitation](https://github.com/SengathitBannavong/Mini-PaaS/blob/main/ARCHITECTURE.md#limitations)).
 
 Bench controls (`MINIPAAS_DRAIN`): `none` removes blue right after the swap, `fixed` waits 3 s. They exist only to measure what draining is worth ([benchmarking.md](benchmarking.md)).
 
