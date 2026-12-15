@@ -1,15 +1,19 @@
+---
+order: 4
+---
+
 # Development
 
-How to set up, run, test and change Mini PaaS. Settings: [configuration.md](configuration.md). Code layout: [modules.md](modules.md).
+How to set up, run, test and change Mini PaaS. Settings: [configuration.md](../reference/configuration.md). Code layout: [modules.md](../reference/modules.md).
 
 ## Requirements
 
 | Tool | Why |
 |---|---|
-| Linux + Docker Engine | the Router reaches containers by IP ([ADR 0002](adr/0002-route-to-container-ip-on-bridge.md)); your user must be able to use Docker |
+| Linux + Docker Engine | the Router reaches containers by IP ([ADR 0002](../adr/0002-route-to-container-ip-on-bridge.md)); your user must be able to use Docker |
 | Rust, edition 2024 (`rustup`) | `minipaas` |
 | Node.js 20+ and npm | admin UI only |
-| `vegeta`, `jq`, `python3` | benchmarks only ([benchmarking.md](benchmarking.md)) |
+| `vegeta`, `jq`, `python3` | benchmarks only ([benchmarking.md](./benchmarking.md)) |
 
 ## First setup
 
@@ -19,7 +23,7 @@ git clone https://github.com/SengathitBannavong/Mini-PaaS && cd Mini-PaaS/minipa
 cp .env.example .env                     # API key: openssl rand -hex 32; hash: cargo run -q -- hash-password
 ```
 
-Put both values in `.env`, single-quoted ([configuration](configuration.md#env-file)).
+Put both values in `.env`, single-quoted ([configuration](../reference/configuration.md#env-file)).
 
 ## Run
 
@@ -41,7 +45,7 @@ cargo test -- --ignored        # also the Docker test (pulls traefik/whoami, nee
 cd ui && npm test              # UI logic (node --test, no framework)
 ```
 
-Every change to logic gets one small test next to the code, the smallest thing that fails if the logic breaks; a bug fix gets a test that fails without it, and a bug worth remembering a [post-mortem](postmortems/2026-12-02-untagged-image-pulls-every-tag.md). The full Version-switch check is the benchmark.
+Every change to logic gets one small test next to the code, the smallest thing that fails if the logic breaks; a bug fix gets a test that fails without it, and a bug worth remembering a [post-mortem](../postmortems/2026-12-02-untagged-image-pulls-every-tag.md). The full Version-switch check is the benchmark.
 
 ## Lint and format
 
@@ -59,13 +63,13 @@ cd ui && npm run build         # also type-checks (tsc -b)
 
 1. Handler in `control/api.rs`; register it in `app()` **above** `route_layer(require_auth)` if it needs a login, below it if public.
 2. If the UI calls it: add the path to the proxy list in `ui/vite.config.ts`.
-3. Document it in [api.md](api.md) (method, path, auth, body, every status).
+3. Document it in [api.md](../reference/api.md) (method, path, auth, body, every status).
 
 ### Add a Deployment step
 
 1. Write `fn <step>(d, w) -> StepFuture` in `deploy.rs` (clean up what it started on error) and add a `Step` to `PIPELINE`; `run` announces and times it.
 2. UI: add the step to `STEPS` and `STEP_LABEL` (`ui/src/progress.ts`).
-3. Update the step table in [api.md](api.md#get-events) and [algorithms.md](algorithms.md#6-deployment-blue-green).
+3. Update the step table in [API: events](../reference/api-deployments.md#get-events) and [Deployments](../concepts/deployments.md).
 
 ### Add a Router middleware
 
@@ -73,7 +77,7 @@ Implement `Middleware` (`router/middleware/`), `pipeline.add(...)` in `main.rs`.
 
 ### Change a timeout or limit
 
-Change the code, then the [Constants](algorithms.md#constants) table. If it affects the Version switch, re-run the benchmark before quoting numbers.
+Change the code, then the [Constants](../reference/constants.md) table. If it affects the Version switch, re-run the benchmark before quoting numbers.
 
 ### Change the UI look
 
@@ -81,7 +85,7 @@ The theme lives in `ui/src/theme/` (copied from TeamTrace theme v0.1.0). Use its
 
 ## Conventions
 
-- **Words**: use the glossary ([CONTEXT.md](CONTEXT.md)) in code, comments and docs: Replica, not backend; Ready, not healthy.
+- **Words**: use the glossary ([Glossary](../concepts/glossary.md)) in code, comments and docs: Replica, not backend; Ready, not healthy.
 - **Language**: code, comments and repo docs in English; reports for the advisor in Vietnamese.
 - **Keep it small**: standard library and existing crates first; no abstraction with one implementation. A deliberate shortcut gets a `ponytail:` comment naming its limit (e.g. in-memory sessions in `auth.rs`).
 - **Never log secrets**: no headers, no bodies, no tokens.

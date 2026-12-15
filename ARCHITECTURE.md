@@ -1,6 +1,6 @@
 # Architecture
 
-How Mini PaaS fits together. Details: [docs/](docs/README.md). **Bold** terms are defined in [CONTEXT.md](docs/CONTEXT.md).
+How Mini PaaS fits together. Details: [docs/](docs/index.md). **Bold** terms are defined in [the glossary](docs/concepts/glossary.md).
 
 ## Bird's-eye view
 
@@ -20,7 +20,7 @@ Replicas are containers on Docker's `bridge` network, reached by IP ([ADR 0002](
 1. Request middleware (access log if `MINIPAAS_ACCESS_LOG`, `X-Gateway`).
 2. Find the Route by `Host` (port stripped, lower-cased). None → `404`.
 3. Round-robin over its Ready Replicas. None → `503`.
-4. Attach an **In-flight** guard to the response body ([algorithms](docs/algorithms.md#3-in-flight-counting)).
+4. Attach an **In-flight** guard to the response body ([algorithms](docs/concepts/routing.md#3-in-flight-counting)).
 5. Forward with a pooled client: path and headers unchanged, hop-by-hop removed, `X-Forwarded-For` set. Unreachable → `502`.
 6. Response middleware in reverse order.
 
@@ -43,7 +43,7 @@ Every 10 s, `GET <health_path>` on each Replica; Ready only on `2xx` within 3 s.
 
 ## Deploy and Version switch
 
-![Blue-green version switch](docs/images/version-switch.svg)
+![Blue-green version switch](assets/images/version-switch.svg)
 
 `POST /apps/{host}/deploy` → `deploy::start` → `deploy::run` in its own task:
 
@@ -57,12 +57,12 @@ Every 10 s, `GET <health_path>` on each Replica; Ready only on `2xx` within 3 s.
 
 One Deployment at a time (a second gets `409`). It runs in its own task, so a disconnected client does not stop it. Deployments cut by a restart are marked `interrupted`.
 
-Algorithms in detail: [docs/algorithms.md](docs/algorithms.md).
+Algorithms in detail: [routing](docs/concepts/routing.md) and [deployments](docs/concepts/deployments.md).
 
 ## API, auth, files
 
-- Endpoints: [docs/api.md](docs/api.md). Browser: admin password (argon2) → `HttpOnly` session cookie. curl / CI: `Authorization: Bearer <API key>` ([security](docs/security.md), [ADR 0004](docs/adr/0004-session-cookie-plus-api-key.md)).
-- Which file does what: [docs/modules.md](docs/modules.md). The code says `Backend` where the docs say **Replica**.
+- Endpoints: [API reference](docs/reference/api.md). Browser: admin password (argon2) → `HttpOnly` session cookie. curl / CI: `Authorization: Bearer <API key>` ([security](docs/concepts/security.md), [ADR 0004](docs/adr/0004-session-cookie-plus-api-key.md)).
+- Which file does what: [docs/modules.md](docs/reference/modules.md). The code says `Backend` where the docs say **Replica**.
 
 ## Invariants
 
@@ -81,7 +81,7 @@ These must stay true; break one only with a new ADR.
 - Linux only: the router reaches containers by IP, which Docker Desktop (Mac/Windows) does not allow ([ADR 0002](docs/adr/0002-route-to-container-ip-on-bridge.md)).
 - Apps share Docker's `bridge` network and can reach each other by IP.
 - HTTP/1.1 only, no TLS, no WebSocket or other protocol upgrades.
-- **Stateless HTTP apps only**: no volumes, and each deploy replaces the containers. Databases run outside: [docs/databases.md](docs/databases.md).
+- **Stateless HTTP apps only**: no volumes, and each deploy replaces the containers. Databases run outside: [docs/databases.md](docs/guide/databases.md).
 - Requests longer than the 30 s drain window are cut during a Version switch.
 - Sessions live in memory: a restart logs the admin out. One admin account.
 - Out of scope: building images from source, private registries, automatic rollback after a switch, multi-tenant isolation, path-prefix routing, multiple users.

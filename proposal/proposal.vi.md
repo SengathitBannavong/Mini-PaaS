@@ -43,7 +43,7 @@ Mục tiêu không phải cạnh tranh với sản phẩm thương mại, mà l�
 
 ## 4.Hệ thống tổng quát
 
-![hệ thống tổng quát](images/system-overview.svg)
+![hệ thống tổng quát](../assets/images/system-overview.svg)
 
 *Ghi chú: việc chạy giao diện quản trị như một ứng dụng trên Docker host trong sơ đồ thuộc mục tiêu mở rộng (E2); ở phạm vi chính, giao diện do control plane phục vụ.*
 

@@ -1,3 +1,7 @@
+---
+order: 3
+---
+
 # Databases and other non-HTTP services
 
 minipaas deploys **stateless HTTP apps** only. A database cannot be one of its Apps:
@@ -33,7 +37,7 @@ docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'
 
 ## Point the App at it
 
-Deploy the App with the address as env. It is kept for later deploys ([ADR 0006](adr/0006-app-env-kept-in-docker.md)):
+Deploy the App with the address as env. It is kept for later deploys ([ADR 0006](../adr/0006-app-env-kept-in-docker.md)):
 
 ```sh
 curl -X POST "http://127.0.0.1:3001/apps/api.localhost/deploy" \
@@ -41,7 +45,7 @@ curl -X POST "http://127.0.0.1:3001/apps/api.localhost/deploy" \
      -d '{"image":"myorg/api:1.4","env":{"DATABASE_URL":"postgres://postgres:change-me@172.17.0.1:5432/postgres"}}'
 ```
 
-In the admin UI: Triển khai → Biến môi trường → `DATABASE_URL=postgres://…`.
+In the admin UI: open the deploy page and add `DATABASE_URL=postgres://…` as an environment variable.
 
 ## Schema changes
 

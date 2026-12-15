@@ -5,13 +5,13 @@ A single-node Platform-as-a-Service: give it a Docker image and a domain name, a
 The core is an ingress **router written from scratch** in Rust (`tokio` + `hyper`). The goal is to understand how platforms work and to **measure** a version switch, compared with Nginx (`nginx -s reload`) and Traefik.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.png">
-  <img alt="Mini PaaS architecture: visitors reach the Router, which proxies to app Replicas by Host; the control plane deploys through Docker, records history in SQLite and swaps the Route; the health checker probes Replicas" src="docs/images/architecture.png">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/images/architecture-dark.png">
+  <img alt="Mini PaaS architecture: visitors reach the Router, which proxies to app Replicas by Host; the control plane deploys through Docker, records history in SQLite and swaps the Route; the health checker probes Replicas" src="assets/images/architecture.png">
 </picture>
 
 Blue = request path, solid = always running, dashed = during a deploy. How it works: [ARCHITECTURE.md](ARCHITECTURE.md).
 
-University project (Project III, IT3940, HUST): [proposal](docs/proposal.md), progress in [milestones](https://github.com/SengathitBannavong/Mini-PaaS/milestones).
+University project (Project III, IT3940, HUST): [proposal](proposal/proposal.md), progress in [milestones](https://github.com/SengathitBannavong/Mini-PaaS/milestones).
 
 ## Quickstart
 
@@ -26,7 +26,7 @@ export MINIPAAS_ADMIN_HASH=$(read -rsp 'admin password: ' pw; echo "$pw" | targe
 target/release/minipaas                   # router :3000, API + admin UI :3001
 ```
 
-Open http://127.0.0.1:3001/ and log in. Other settings: [configuration](docs/configuration.md). Dev setup with hot reload: [development](docs/development.md).
+Open http://127.0.0.1:3001/ and log in. Other settings: [configuration](docs/reference/configuration.md). Dev setup with hot reload: [development](docs/guide/development.md).
 
 ### Deploy from the command line
 
@@ -36,7 +36,7 @@ target/release/minipaas deploy app.localhost traefik/whoami:latest --replicas 2
 curl -H 'Host: app.localhost' http://127.0.0.1:3000/      # through the router
 ```
 
-Every command (`apps`, `logs`, `history`, `rollback`, `delete`): [CLI](docs/cli.md). The same over HTTP: [API](docs/api.md).
+Every command (`apps`, `logs`, `history`, `rollback`, `delete`): [CLI](docs/reference/cli.md). The same over HTTP: [API](docs/reference/api.md).
 
 ### When a deploy fails
 
@@ -47,7 +47,7 @@ The running Version keeps serving. The UI shows the failing step and why, e.g. `
 - [x] M1 Host router · M2 control plane · M3 health checks + load balancing · M4 blue-green + draining · M5 benchmark ([results](bench/results/)) · M7 auth · CLI
 - [ ] M6 admin UI (works; closing) · stretch: TLS, public demo URL
 
-Limits by design: one node, stateless HTTP/1.1 apps only (databases run outside: [databases](docs/databases.md)), no WebSocket. All docs: [docs/](docs/README.md).
+Limits by design: one node, stateless HTTP/1.1 apps only (databases run outside: [databases](docs/guide/databases.md)), no WebSocket. All docs: [docs/](docs/index.md).
 
 ## License
 

@@ -8,8 +8,8 @@ Rules for anyone (human or agent) changing this repo. Structure rules follow the
 - Commit style: `type(scope) summary (closes #N)` or `(refs #N)`. The maintainer tests and commits; agents do not commit or push.
 - Secrets (API key, admin password, session token, App env values) never go into logs, the SQLite history, SSE events, or git.
 - The repo is public: no personal data in issues, commits or docs.
-- Terms: use the words in [docs/CONTEXT.md](docs/CONTEXT.md) (Replica, Route, Version, Deployment). Invariants: [ARCHITECTURE.md](ARCHITECTURE.md#invariants).
-- A change to behaviour updates the doc that describes it (`docs/api.md`, `docs/algorithms.md`, …) in the same change.
+- Terms: use the words in [docs/concepts/glossary.md](docs/concepts/glossary.md) (Replica, Route, Version, Deployment). Invariants: [ARCHITECTURE.md](ARCHITECTURE.md#invariants).
+- A change to behaviour updates the doc that describes it (`docs/reference/api*.md`, `docs/concepts/*.md`, …) in the same change.
 
 ## Checks
 

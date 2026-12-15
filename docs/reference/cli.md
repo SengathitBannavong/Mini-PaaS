@@ -1,6 +1,6 @@
 # Command line
 
-The `minipaas` binary is also a client of the [API](api.md). Code: `minipaas/src/cli.rs`. Every command except `serve` and `hash-password` needs the API URL and key.
+The `minipaas` binary is also a client of the [API](./api.md). Code: `minipaas/src/cli.rs`. Every command except `serve` and `hash-password` needs the API URL and key.
 
 ## Log in once
 

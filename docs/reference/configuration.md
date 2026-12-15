@@ -11,7 +11,7 @@ Everything `minipaas` reads, and every file it writes. There is no config file: 
 | `MINIPAAS_DB` | no | `minipaas.db` (working directory) | SQLite file for Deployment history; created if missing |
 | `MINIPAAS_ACCESS_LOG` | no | off | Any value: log every request the Router proxies |
 
-Read by the [CLI](cli.md) only: `MINIPAAS_URL` (default `http://127.0.0.1:3001`) and `MINIPAAS_API_KEY`; both override the file `minipaas login` writes.
+Read by the [CLI](./cli.md) only: `MINIPAAS_URL` (default `http://127.0.0.1:3001`) and `MINIPAAS_API_KEY`; both override the file `minipaas login` writes.
 
 Used only by the benchmark (`bench/bench.sh` sets them):
 
@@ -59,7 +59,7 @@ Fixed in `main.rs`; both bind to localhost only.
 ## Docker
 
 - Connects with `bollard`'s local defaults: `DOCKER_HOST` if set, else `/var/run/docker.sock`. The user needs access to it.
-- Containers it creates carry `minipaas.*` labels (`host`, `port`, `health_path`, `env_keys`, `deployment`; [ADR 0003](adr/0003-docker-labels-are-the-source-of-truth.md)). Do not put them on other containers.
+- Containers it creates carry `minipaas.*` labels (`host`, `port`, `health_path`, `env_keys`, `deployment`; [ADR 0003](../adr/0003-docker-labels-are-the-source-of-truth.md)). Do not put them on other containers.
 - Containers keep running when `minipaas` stops; the next start picks them up. Remove all: `docker ps -aq --filter label=minipaas.host | xargs -r docker rm -f`.
 
 ## Files

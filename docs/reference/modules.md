@@ -1,6 +1,6 @@
 # Modules
 
-Which file does what. Paths are relative to `minipaas/`. How the parts work together: [ARCHITECTURE.md](https://github.com/SengathitBannavong/Mini-PaaS/blob/main/ARCHITECTURE.md); how each algorithm works: [algorithms.md](algorithms.md).
+Which file does what. Paths are relative to `minipaas/`. How the parts work together: [ARCHITECTURE.md](https://github.com/SengathitBannavong/Mini-PaaS/blob/main/ARCHITECTURE.md); how each algorithm works: [algorithms.md](../concepts/deployments.md).
 
 Dependency direction: `main` → `control` → `router`. `router` knows nothing about Docker, SQLite or auth. Tests sit next to the code they check (`#[cfg(test)]`, `ui/src/progress.test.ts`).
 
@@ -9,7 +9,7 @@ Dependency direction: `main` → `control` → `router`. `router` knows nothing 
 | File | Does | Main items |
 |---|---|---|
 | `src/main.rs` | Start-up: check env, build `AppState`, start health checks, bind `:3000` and `:3001`, `recover`, serve. `minipaas hash-password` sub-command; any other sub-command goes to `cli` | `handle_request` (middleware), `forward`: Route → Replica → `InFlight` guard → proxy |
-| `src/cli.rs` | Command line client of the API ([cli.md](cli.md)) | `run` (sub-commands), `Api` (URL + key from env or `~/.config/minipaas/credentials`), `deploy` (polls the events), `rollback` |
+| `src/cli.rs` | Command line client of the API ([cli.md](./cli.md)) | `run` (sub-commands), `Api` (URL + key from env or `~/.config/minipaas/credentials`), `deploy` (polls the events), `rollback` |
 | `src/router/mod.rs` | The Routing table | `Router` (`set_route` swaps one host, `find_route`, `remove_route`), `Route` (`next_backend` round-robin, `in_flight`), `Backend` = Replica, `InFlight` RAII guard |
 | `src/router/proxy.rs` | Pooled keep-alive client | `forward_request`: drop hop-by-hop headers, set `X-Forwarded-For`, `502` on connect error |
 | `src/router/health.rs` | Health checks every 10 s | `check_backend`: `GET path`, `2xx` within 3 s (also used by deploys) |
@@ -19,8 +19,8 @@ Dependency direction: `main` → `control` → `router`. `router` knows nothing 
 
 | File | Does | Main items |
 |---|---|---|
-| `src/control/api.rs` | HTTP API ([api.md](api.md)) and the embedded UI | `app()` (routes; `require_auth` covers those declared before it), `require_auth`, `delete_app`, `deployment_logs`, `events` (SSE), `Ui` (`rust-embed` of `ui/dist`) |
-| `src/control/auth.rs` | Password and sessions ([security.md](security.md)) | `hash_password`, `verify_password`, `Sessions` |
+| `src/control/api.rs` | HTTP API ([api.md](./api.md)) and the embedded UI | `app()` (routes; `require_auth` covers those declared before it), `require_auth`, `delete_app`, `deployment_logs`, `events` (SSE), `Ui` (`rust-embed` of `ui/dist`) |
+| `src/control/auth.rs` | Password and sessions ([security.md](../concepts/security.md)) | `hash_password`, `verify_password`, `Sessions` |
 | `src/control/deploy.rs` | Deployments | `AppState`, `Deployment` (`emit`, `progress`), `start` (deploy lock), `run` + `PIPELINE` (steps `pull`, `start_green`, `wait_green`, `switch_version`), `merge_env`, `check_env`, `wait_ready`, `drain`, `recover` |
 | `src/control/docker.rs` | Every Docker call (`bollard`) | `pull` (+ `PullProgress`, `with_tag`), `start_replica` (`NewReplica`; 5 `minipaas.*` labels: `host`, `port`, `health_path`, `env_keys`, `deployment`), `list`, `stop`, `remove`, `exited`, `logs`, `user_env` |
 | `src/control/db.rs` | SQLite history | `open` (create / migrate, mark `interrupted`), `start` / `finish`, `removed`, `recent`, `get`, `current`, `add_event`, `events` |
@@ -54,6 +54,6 @@ Vite + React + TypeScript. Hash routing; the UI text is Vietnamese.
 |---|---|
 | `build.rs` | Rebuild when `ui/dist` changes (release builds embed it) |
 | `examples/backend.rs`, `Dockerfile` | Slow test app `testapp:vN` for benchmarks |
-| `../bench/` | Load tests ([benchmarking.md](benchmarking.md)) |
+| `../bench/` | Load tests ([benchmarking.md](../guide/benchmarking.md)) |
 
-The code says `Backend` and `Gateway` where the docs say **Replica** and **Router** ([CONTEXT.md](CONTEXT.md)).
+The code says `Backend` and `Gateway` where the docs say **Replica** and **Router** ([Glossary](../concepts/glossary.md)).

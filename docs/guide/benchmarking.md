@@ -1,3 +1,7 @@
+---
+order: 5
+---
+
 # Benchmarking
 
 How to measure a Version switch on Mini PaaS, Nginx and Traefik with `bench/bench.sh`, and where the results go.

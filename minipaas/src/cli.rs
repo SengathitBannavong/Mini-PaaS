@@ -1,4 +1,4 @@
-//! `minipaas <command>`: the control plane API from a terminal or CI. See docs/cli.md.
+//! `minipaas <command>`: the control plane API from a terminal or CI. See docs/reference/cli.md.
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};

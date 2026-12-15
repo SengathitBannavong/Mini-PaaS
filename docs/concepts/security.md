@@ -23,7 +23,7 @@ Out of scope: the apps themselves, the Docker daemon (whoever runs `minipaas` ca
 | Sent as | `Authorization: Bearer <key>` on every request | password once to `POST /login`, then the cookie |
 | Stored on the server as | the key itself, in memory | argon2id hash |
 
-Why both, and why not JWT: [ADR 0004](adr/0004-session-cookie-plus-api-key.md).
+Why both, and why not JWT: [ADR 0004](../adr/0004-session-cookie-plus-api-key.md).
 
 `require_auth` (`control/api.rs`) checks the session cookie first, then the API key. It guards `/apps…`, `/deployments…` and `/events`. `/login`, `/logout` and the UI files are public; the UI shows nothing without a login because its data calls are guarded.
 
@@ -33,7 +33,7 @@ Why both, and why not JWT: [ADR 0004](adr/0004-session-cookie-plus-api-key.md).
 - Compared in constant time: every byte is XOR-ed even after a mismatch, so timing does not reveal how many leading bytes were right.
 - Never shipped to the browser: the UI uses the session cookie only.
 - Rotate: change the variable and restart. There is one key; every client must be updated.
-- The [CLI](cli.md) keeps it in plain text in `~/.config/minipaas/credentials`, protected only by file mode 0600 (like `~/.docker/config.json`). In CI pass `MINIPAAS_API_KEY` instead.
+- The [CLI](../reference/cli.md) keeps it in plain text in `~/.config/minipaas/credentials`, protected only by file mode 0600 (like `~/.docker/config.json`). In CI pass `MINIPAAS_API_KEY` instead.
 
 ## Admin password
 
@@ -60,7 +60,7 @@ Why both, and why not JWT: [ADR 0004](adr/0004-session-cookie-plus-api-key.md).
 
 The deploy `env` often holds passwords and database URLs.
 
-- Docker keeps the values in the container config (root-only, on disk). **minipaas never stores them**: not in SQLite, logs, SSE or API responses. Only the names are kept, in the label `minipaas.env_keys`. Each deploy reads the values back from the serving container ([ADR 0006](adr/0006-app-env-kept-in-docker.md)).
+- Docker keeps the values in the container config (root-only, on disk). **minipaas never stores them**: not in SQLite, logs, SSE or API responses. Only the names are kept, in the label `minipaas.env_keys`. Each deploy reads the values back from the serving container ([ADR 0006](../adr/0006-app-env-kept-in-docker.md)).
 - The UI masks typed values (show / hide per row) and never shows saved ones. It masks with CSS, not `type=password`, so password managers do not offer to save them.
 - Anyone who can run `docker inspect` sees them; Docker access already means control of the host.
 

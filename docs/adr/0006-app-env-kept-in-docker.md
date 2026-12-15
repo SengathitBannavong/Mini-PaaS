@@ -19,7 +19,7 @@ Images often need environment variables (`DATABASE_URL`, passwords, tokens). Typ
 ## Consequences
 
 - No new copy of a secret: whoever could read it before (Docker access = root on the host) is still the only one who can.
-- Follows [ADR 0003](0003-docker-labels-are-the-source-of-truth.md): what runs is described by Docker labels, not by the database; a restart of minipaas changes nothing.
+- Follows [ADR 0003](./0003-docker-labels-are-the-source-of-truth.md): what runs is described by Docker labels, not by the database; a restart of minipaas changes nothing.
 - The env lives and dies with the App's containers. `DELETE /apps/{host}`, or removing the containers by hand, forgets it; the next deploy of that host starts without env.
 - Green gets the env before blue is removed, so it passes from Version to Version; a failed deploy does not touch blue.
 - The API and the UI can show the names, never the values; a value can be replaced but not read back.

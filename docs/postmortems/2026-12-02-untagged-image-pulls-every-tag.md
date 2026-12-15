@@ -17,7 +17,7 @@ A deploy with `image: "postgres"` (no tag) made `docker::pull` ask the Docker En
 From the admin UI: Host `testdb`, Image `postgres`, Replicas 1.
 
 - `POST /apps/testdb/deploy` → `202` at 23:24:51.
-- The progress card showed nothing after a reload (#40); the history row stayed `Đang chạy` with no time.
+- The progress card showed nothing after a reload (#40); the history row stayed in the UI's "running" state with no time.
 - Two more deploys at 23:26:00 and 23:27:14 → `409 Conflict` ("another deploy is running").
 - SQLite afterwards:
 
@@ -43,7 +43,7 @@ So `postgres` meant "every tag of postgres": hundreds of images, gigabytes of la
 ## Why it produced the symptom
 
 1. The pull stream does not end until every tag is pulled. `pull` wraps it in `tokio::time::timeout(300 s)`, so after 300 s it returned `pull timed out after 300 s`.
-2. `deploy::start` holds `deploy_lock` for the whole Deployment (by design, [algorithms §5](../algorithms.md#5-deploy-lock)), so the stuck pull blocked every other deploy with `409`.
+2. `deploy::start` holds `deploy_lock` for the whole Deployment (by design, [Deployments: deploy lock](../concepts/deployments.md)), so the stuck pull blocked every other deploy with `409`.
 3. The UI only had live SSE events. After a reload there was no log to show (#40), so the only visible state was "running" for 5 minutes with no detail.
 
 The 300 s limit is what ended it; without it the lock would have been held until the whole repository was downloaded.

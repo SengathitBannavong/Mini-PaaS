@@ -45,7 +45,7 @@ The aim is not to compete with commercial products, but to understand the basic 
 
 ## 4. System overview
 
-![System overview](images/system-overview.svg)
+![System overview](../assets/images/system-overview.svg)
 
 *Note: running the admin UI as an app on the Docker host belongs to stretch goal E2; in the main scope the UI is served by the control plane.*
 
