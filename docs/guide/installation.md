@@ -4,7 +4,7 @@ order: 1
 
 # Installation
 
-Install `minipaas` on one Linux machine as a systemd service, or build it from source.
+Install `minipaas` on one Linux machine as a systemd service, upgrade or remove it, or build it from source.
 
 ## Prerequisites
 
@@ -36,7 +36,7 @@ sudo install -d -m 700 /etc/minipaas
 unset pw; sudo chmod 600 /etc/minipaas/env
 ```
 
-- `MINIPAAS_API_KEY` is required, at least 32 characters. Scripts and the CLI use it: `sudo grep API_KEY /etc/minipaas/env`.
+- `MINIPAAS_API_KEY` is required, at least 32 characters. Scripts, CI and the CLI use it; read it with `sudo grep API_KEY /etc/minipaas/env`.
 - `MINIPAAS_ADMIN_HASH` is optional: without it the browser login is off. Keep the single quotes, the hash contains `$`.
 
 ### Start
@@ -45,9 +45,45 @@ unset pw; sudo chmod 600 /etc/minipaas/env
 sudo systemctl daemon-reload
 sudo systemctl enable --now minipaas
 journalctl -u minipaas -f
+# log the CLI in without showing the key
+sudo sed -n 's/^MINIPAAS_API_KEY=//p' /etc/minipaas/env | minipaas login
 ```
 
 The unit runs `minipaas` as a throwaway user (`DynamicUser`) in the `docker` group and keeps the history in `/var/lib/minipaas/minipaas.db`. Membership in `docker` is root-equivalent, so the API key is what protects the machine.
+
+## Upgrade
+
+Install the new binary over the old one and restart the service.
+
+```sh
+v=v1.1.0; name=minipaas-$v-linux-x86_64
+curl -fLO https://github.com/SengathitBannavong/Mini-PaaS/releases/download/$v/$name.tar.gz
+curl -fLO https://github.com/SengathitBannavong/Mini-PaaS/releases/download/$v/SHA256SUMS
+sha256sum -c SHA256SUMS && tar xzf $name.tar.gz
+sudo install $name/minipaas /usr/local/bin/
+sudo systemctl restart minipaas
+```
+
+- Apps keep running: their containers are not children of `minipaas`, and on start it routes to them again (`recover`, see [Deployments](../concepts/deployments.md)). The Router does not answer for the second the restart takes.
+- The database upgrades itself when it opens.
+- A Deployment running during the restart is marked `interrupted`, and admin sessions end (they live in memory).
+- If the new release ships a changed `minipaas.service`, install it too and run `sudo systemctl daemon-reload` before the restart.
+
+## Uninstall
+
+```sh
+minipaas logout                            # removes ~/.config/minipaas/credentials
+sudo systemctl disable --now minipaas
+sudo rm /usr/local/bin/minipaas /etc/systemd/system/minipaas.service
+sudo systemctl daemon-reload
+sudo rm -r /etc/minipaas /var/lib/minipaas /var/lib/private/minipaas
+```
+
+`DynamicUser` keeps the state in `/var/lib/private/minipaas`, with `/var/lib/minipaas` as a link to it. The Apps' containers stay; to remove them too:
+
+```sh
+docker rm -f $(docker ps -aq --filter label=minipaas.host)
+```
 
 ## Build from source
 

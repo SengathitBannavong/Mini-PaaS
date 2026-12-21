@@ -37,7 +37,7 @@ sudo install -d -m 700 /etc/minipaas
 unset pw; sudo chmod 600 /etc/minipaas/env
 
 sudo systemctl daemon-reload && sudo systemctl enable --now minipaas
-sudo grep API_KEY /etc/minipaas/env        # for `minipaas login` and CI
+sudo sed -n 's/^MINIPAAS_API_KEY=//p' /etc/minipaas/env | minipaas login   # CI: sudo grep API_KEY /etc/minipaas/env
 ```
 
 Router on `127.0.0.1:3000`, API and admin UI on `127.0.0.1:3001`. History lives in `/var/lib/minipaas/`, so routes come back after a reboot. Logs: `journalctl -u minipaas`. The service runs as a throwaway user in the `docker` group; that group is root-equivalent, so keep the API key secret.
