@@ -86,7 +86,7 @@ Known and accepted for this project; listed so nobody assumes otherwise.
 
 | Gap | Effect | Fix when needed |
 |---|---|---|
-| No TLS | password, cookie and key travel in clear text beyond localhost | Put it behind a TLS proxy or Cloudflare Tunnel; add `Secure` to the cookie; E1 (ACME) |
+| No TLS in minipaas | password, cookie and key travel in clear text beyond localhost | Put it behind Cloudflare Tunnel ([public URL](../guide/public-url.md)) or a TLS proxy; add `Secure` to the cookie; E1 (ACME) |
 | No login rate limit | online password guessing is slowed only by argon2 | Count failures per IP, delay or lock |
 | Both ports bind `127.0.0.1` | safe by default; exposing them is a deliberate step | — |
 | One API key, one admin | no per-user rights or audit | Out of scope |
