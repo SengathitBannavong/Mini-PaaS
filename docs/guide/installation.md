@@ -16,7 +16,7 @@ Install `minipaas` on one Linux machine as a systemd service, or build it from s
 Each `v*` tag publishes a tarball on GitHub Releases with the binary (server, CLI and UI in one file) and `minipaas.service`.
 
 ```sh
-v=v0.1.0; name=minipaas-$v-linux-x86_64
+v=v1.0.0; name=minipaas-$v-linux-x86_64
 curl -fLO https://github.com/SengathitBannavong/Mini-PaaS/releases/download/$v/$name.tar.gz
 curl -fLO https://github.com/SengathitBannavong/Mini-PaaS/releases/download/$v/SHA256SUMS
 sha256sum -c SHA256SUMS && tar xzf $name.tar.gz
