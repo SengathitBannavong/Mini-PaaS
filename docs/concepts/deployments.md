@@ -59,9 +59,12 @@ Bench controls (`MINIPAAS_DRAIN`): `none` removes blue right after the swap, `fi
 
 1. List all containers with the `minipaas.host` label, stopped ones included.
 2. Group by host; sort newest first.
-3. Version to keep = `image_id` of the newest **running** container.
-4. Keep the running containers of that Version; remove all others (old Versions, stopped ones).
-5. Build the Route from the kept containers' bridge IPs and their `minipaas.port` / `minipaas.health_path` labels.
+3. Containers to keep:
+   - some container runs: the running containers with the `image_id` of the newest running one;
+   - none runs (the host rebooted and Docker left every container stopped): the containers of the host's last `succeeded` Deployment in SQLite (label `minipaas.deployment`). Newer stopped ones belong to failed Deployments.
+4. Remove all others (old Versions, failed greens). Their env goes with them; the kept containers keep theirs ([ADR 0006](../adr/0006-app-env-kept-in-docker.md)).
+5. Start the kept containers that are stopped.
+6. Build the Route from the kept containers' bridge IPs, read after the start (a restarted container gets a new IP), and their `minipaas.port` / `minipaas.health_path` labels. The Route is set before the App answers; the health check takes a Replica out until it does.
 
 `db::open` separately marks Deployments still `running` as `failed` / `interrupted`.
 

@@ -16,4 +16,5 @@ The running containers are the real state. If the Routing table were rebuilt fro
 
 - If the process dies in the middle of a Version switch, both blue and green may still be running. On start, for each `Host`, the Control plane keeps the Version (the container's `image`, which is the digest) of the newest container and removes the others. Green may get traffic before it is Ready; the router's health check takes it out within one interval.
 - On start, Deployments still marked `running` in SQLite are marked `failed` with error `interrupted`.
+- After a reboot no container runs, so the newest one cannot tell which Version served. Then the Control plane asks SQLite for the host's last `succeeded` Deployment and starts its containers (amended 2026-12-21: before, every stopped container was removed and the App lost its env).
 - Removing a container by hand (`docker rm`) also removes it from the Routing table after the next restart, without touching SQLite.

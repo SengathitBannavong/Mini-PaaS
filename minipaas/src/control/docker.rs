@@ -179,9 +179,7 @@ pub async fn start_replica(docker: &Docker, r: &NewReplica<'_>) -> Result<Replic
         .create_container(None::<CreateContainerOptions>, container_body(r))
         .await?
         .id;
-    docker
-        .start_container(&id, None::<StartContainerOptions>)
-        .await?;
+    start(docker, &id).await?;
 
     let info = docker
         .inspect_container(&id, None::<InspectContainerOptions>)
@@ -258,6 +256,13 @@ pub async fn user_env(docker: &Docker, id: &str, names: &[String]) -> Result<Vec
                 .any(|n| kv.split('=').next() == Some(n.as_str()))
         })
         .collect())
+}
+
+/// Start a created or stopped container
+pub async fn start(docker: &Docker, id: &str) -> Result<(), Error> {
+    Ok(docker
+        .start_container(id, None::<StartContainerOptions>)
+        .await?)
 }
 
 /// Stop a container but keep it, so its log can still be read (failed Deployments)

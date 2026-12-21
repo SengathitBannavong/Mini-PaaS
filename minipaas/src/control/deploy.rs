@@ -383,8 +383,8 @@ async fn wait_healthy(urls: &[&str], path: &str) -> bool {
         .is_ok()
 }
 
-/// Rebuild the routing table from running containers
-/// Per host: keep the Version of the newest running container, remove everything else.
+/// Rebuild the routing table from the containers we created.
+/// Per host: keep the serving Replicas (see [`split_serving`]), start them if stopped, remove everything else.
 pub async fn recover(s: &AppState) -> Result<(), Error> {
     let mut by_host: HashMap<String, Vec<ContainerSummary>> = HashMap::new();
 
@@ -396,37 +396,70 @@ pub async fn recover(s: &AppState) -> Result<(), Error> {
 
     for (host, mut cs) in by_host {
         cs.sort_by_key(|c| std::cmp::Reverse(c.created));
-        let running = |c: &ContainerSummary| c.state == Some(ContainerSummaryStateEnum::RUNNING);
-
-        // image_id is the same for every container of one digest
-        let version = cs
-            .iter()
-            .find(|c| running(c))
-            .and_then(|c| c.image_id.clone());
-        let (keep, old): (Vec<_>, Vec<_>) = cs
-            .into_iter()
-            .partition(|c| running(c) && c.image_id == version);
-
+        let (keep, old) = split_serving(&s.db, &host, cs);
         remove_all(&s.docker, old.iter().filter_map(|c| c.id.as_deref())).await;
-
-        let mut urls = Vec::new();
-        for c in &keep {
-            let port = label(c, "minipaas.port").and_then(|p| p.parse().ok());
-            if let (Some(id), Some(port)) = (c.id.as_deref(), port) {
-                urls.extend(docker::url_of(&s.docker, id, port).await);
-            }
-        }
-
-        if let Some(first) = keep.first()
-            && !urls.is_empty()
-        {
-            let path = label(first, "minipaas.health_path").unwrap_or_else(|| "/".to_string());
-            s.router
-                .set_route(&host, &path, urls.iter().map(String::as_str).collect());
-        }
+        start_stopped(&s.docker, &keep).await;
+        route_recovered(s, &host, &keep).await;
     }
 
     Ok(())
+}
+
+/// Split `cs` (newest first) into the serving Replicas and the rest.
+/// Serving = the Version of the newest running container. When none runs (the host rebooted
+/// and Docker left every container stopped), the containers of the last succeeded Deployment:
+/// newer stopped ones belong to failed Deployments.
+fn split_serving(
+    db: &Mutex<Connection>,
+    host: &str,
+    cs: Vec<ContainerSummary>,
+) -> (Vec<ContainerSummary>, Vec<ContainerSummary>) {
+    let running = |c: &ContainerSummary| c.state == Some(ContainerSummaryStateEnum::RUNNING);
+
+    // image_id is the same for every container of one digest
+    if let Some(version) = cs.iter().find(|c| running(c)).map(|c| c.image_id.clone()) {
+        return cs
+            .into_iter()
+            .partition(|c| running(c) && c.image_id == version);
+    }
+    let last_ok = db::current(&db.lock().unwrap(), host)
+        .ok()
+        .flatten()
+        .and_then(|d| d["id"].as_i64())
+        .map(|id| id.to_string());
+    cs.into_iter()
+        .partition(|c| last_ok.is_some() && label(c, docker::DEPLOYMENT) == last_ok)
+}
+
+async fn start_stopped(docker: &Docker, cs: &[ContainerSummary]) {
+    for c in cs {
+        if c.state == Some(ContainerSummaryStateEnum::RUNNING) {
+            continue;
+        }
+        let Some(id) = c.id.as_deref() else { continue };
+        if let Err(e) = docker::start(docker, id).await {
+            eprintln!("  [recover] start {id}: {e}");
+        }
+    }
+}
+
+/// Route `host` to `keep`, reading their bridge IPs now (a restarted container gets a new one)
+async fn route_recovered(s: &AppState, host: &str, keep: &[ContainerSummary]) {
+    let mut urls = Vec::new();
+    for c in keep {
+        let port = label(c, "minipaas.port").and_then(|p| p.parse().ok());
+        if let (Some(id), Some(port)) = (c.id.as_deref(), port) {
+            urls.extend(docker::url_of(&s.docker, id, port).await);
+        }
+    }
+
+    if let Some(first) = keep.first()
+        && !urls.is_empty()
+    {
+        let path = label(first, "minipaas.health_path").unwrap_or_else(|| "/".to_string());
+        s.router
+            .set_route(host, &path, urls.iter().map(String::as_str).collect());
+    }
 }
 
 /// Newest running container of an App's containers
@@ -540,6 +573,31 @@ mod tests {
         let cs = docker::list(&s.docker, Some(host)).await.unwrap();
         assert_eq!(cs.len(), 2);
         assert!(first.replicas.iter().all(|u| !second.replicas.contains(u)));
+        remove_all(&s.docker, cs.iter().filter_map(|c| c.id.as_deref())).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "deploys traefik/whoami through Docker, then stops its containers"]
+    async fn recover_restarts_the_last_succeeded_deployment_after_a_reboot() {
+        let s = state();
+        let host = "recover-test.localhost";
+        deploy(&s, host).await;
+        let cs = docker::list(&s.docker, Some(host)).await.unwrap();
+        let ids: Vec<&str> = cs.iter().filter_map(|c| c.id.as_deref()).collect();
+        // what a reboot leaves behind: every container stopped, none removed
+        stop_all(&s.docker, ids.iter().copied()).await;
+
+        // a fresh process starts with an empty routing table
+        s.router.remove_route(host);
+        recover(&s).await.unwrap();
+
+        let cs = docker::list(&s.docker, Some(host)).await.unwrap();
+        assert_eq!(cs.len(), 2);
+        assert!(
+            cs.iter()
+                .all(|c| c.state == Some(ContainerSummaryStateEnum::RUNNING))
+        );
+        assert!(s.router.find_route(host).is_some());
         remove_all(&s.docker, cs.iter().filter_map(|c| c.id.as_deref())).await;
     }
 

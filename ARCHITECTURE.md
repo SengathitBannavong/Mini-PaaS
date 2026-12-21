@@ -35,7 +35,7 @@ Router
 
 - A request clones the `Arc<Route>` under a short read lock and works on that snapshot. `Router::set_route` builds a new `Route` and swaps the `Arc`, so a request sees the old Route or the new one, never a mix.
 - Swaps are per host. Nothing today changes several hosts at once.
-- On start the control plane rebuilds the table from the labels of running containers (`deploy::recover`, [ADR 0003](docs/adr/0003-docker-labels-are-the-source-of-truth.md)).
+- On start the control plane rebuilds the table from the labels of running containers; after a reboot, when none runs, it starts the containers of each host's last succeeded Deployment (`deploy::recover`, [ADR 0003](docs/adr/0003-docker-labels-are-the-source-of-truth.md)).
 
 ## Health checks
 
