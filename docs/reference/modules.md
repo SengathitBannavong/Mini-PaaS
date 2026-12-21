@@ -54,6 +54,8 @@ Vite + React + TypeScript. Hash routing; the UI text is Vietnamese.
 |---|---|
 | `build.rs` | Rebuild when `ui/dist` changes (release builds embed it) |
 | `examples/backend.rs`, `Dockerfile` | Slow test app `testapp:vN` for benchmarks |
+| `Dockerfile.release` | The minipaas image: UI, server and CLI ([installation](../guide/installation.md)) |
+| `minipaas.service`, `../.github/workflows/release.yml` | systemd unit; a `v*` tag builds the binary and publishes both on GitHub Releases ([installation](../guide/installation.md)) |
 | `../bench/` | Load tests ([benchmarking.md](../guide/benchmarking.md)) |
 
 The code says `Backend` and `Gateway` where the docs say **Replica** and **Router** ([Glossary](../concepts/glossary.md)).

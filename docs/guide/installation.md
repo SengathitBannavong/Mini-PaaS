@@ -4,43 +4,68 @@ order: 1
 
 # Installation
 
-Build `minipaas` from source and start it on one Linux machine.
+Install `minipaas` on one Linux machine as a systemd service, or build it from source.
 
 ## Prerequisites
 
-- Linux with Docker Engine. Docker Desktop does not work: the Router connects to container IPs on the `bridge` network, which Docker Desktop hides in a VM ([ADR 0002](../adr/0002-route-to-container-ip-on-bridge.md)).
-- Rust with edition 2024 support (`cargo`).
-- Node.js 20+ and npm, to build the admin UI.
-- Your user can use Docker (`docker ps` works without `sudo`).
+- Linux x86_64 with Docker Engine. Docker Desktop does not work: the Router connects to container IPs on the `bridge` network, which Docker Desktop hides in a VM ([ADR 0002](../adr/0002-route-to-container-ip-on-bridge.md)).
+- For the release binary: glibc 2.35 or newer (`ldd --version`), e.g. Ubuntu 22.04, Debian 12, Fedora 36.
 
-## 1. Build
+## Install a release with systemd
 
-The release binary embeds the UI, so build the UI first.
+Each `v*` tag publishes a tarball on GitHub Releases with the binary (server, CLI and UI in one file) and `minipaas.service`.
+
+```sh
+v=v0.1.0; name=minipaas-$v-linux-x86_64
+curl -fLO https://github.com/SengathitBannavong/Mini-PaaS/releases/download/$v/$name.tar.gz
+curl -fLO https://github.com/SengathitBannavong/Mini-PaaS/releases/download/$v/SHA256SUMS
+sha256sum -c SHA256SUMS && tar xzf $name.tar.gz
+sudo install $name/minipaas /usr/local/bin/
+sudo install -m 644 $name/minipaas.service /etc/systemd/system/
+```
+
+### Set the secrets
+
+The service reads them from `/etc/minipaas/env`, readable by root only.
+
+```sh
+read -rsp 'admin password: ' pw; echo
+sudo install -d -m 700 /etc/minipaas
+{ echo "MINIPAAS_API_KEY=$(openssl rand -hex 32)"
+  echo "MINIPAAS_ADMIN_HASH='$(printf %s "$pw" | minipaas hash-password)'"; } | sudo tee /etc/minipaas/env >/dev/null
+unset pw; sudo chmod 600 /etc/minipaas/env
+```
+
+- `MINIPAAS_API_KEY` is required, at least 32 characters. Scripts and the CLI use it: `sudo grep API_KEY /etc/minipaas/env`.
+- `MINIPAAS_ADMIN_HASH` is optional: without it the browser login is off. Keep the single quotes, the hash contains `$`.
+
+### Start
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now minipaas
+journalctl -u minipaas -f
+```
+
+The unit runs `minipaas` as a throwaway user (`DynamicUser`) in the `docker` group and keeps the history in `/var/lib/minipaas/minipaas.db`. Membership in `docker` is root-equivalent, so the API key is what protects the machine.
+
+## Build from source
+
+Needs Rust with edition 2024 support, Node.js 20+, and a user that can run `docker ps` without `sudo`. The release binary embeds the UI, so build the UI first.
 
 ```sh
 git clone https://github.com/SengathitBannavong/Mini-PaaS.git
 cd Mini-PaaS/minipaas
 (cd ui && npm ci && npm run build)
 cargo build --release
-```
-
-The result is one file, `target/release/minipaas`: server, CLI and UI.
-
-## 2. Set the secrets
-
-```sh
 export MINIPAAS_API_KEY=$(openssl rand -hex 32)
 export MINIPAAS_ADMIN_HASH=$(read -rsp 'admin password: ' pw; echo "$pw" | target/release/minipaas hash-password)
-```
-
-- `MINIPAAS_API_KEY` is required, at least 32 characters. Scripts and the CLI use it.
-- `MINIPAAS_ADMIN_HASH` is optional: without it the browser login is off.
-
-## 3. Run
-
-```sh
 target/release/minipaas
 ```
+
+A Docker image (`Dockerfile.release`) also exists; see the README.
+
+## Addresses
 
 | Address | What |
 |---|---|

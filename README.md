@@ -15,7 +15,69 @@ University project (Project III, IT3940, HUST): [proposal](proposal/proposal.md)
 
 ## Quickstart
 
-Needs Linux with Docker Engine (not Docker Desktop: [ADR 0002](docs/adr/0002-route-to-container-ip-on-bridge.md)), Rust 2024, Node.js 20+.
+Needs Linux x86_64 with Docker Engine (not Docker Desktop: [ADR 0002](docs/adr/0002-route-to-container-ip-on-bridge.md)).
+
+### Install with systemd
+
+The binary holds the server, the admin UI and the CLI. Each `v*` tag publishes it on [Releases](https://github.com/SengathitBannavong/Mini-PaaS/releases) (needs glibc 2.35+).
+
+```sh
+v=v0.1.0; name=minipaas-$v-linux-x86_64
+curl -fLO https://github.com/SengathitBannavong/Mini-PaaS/releases/download/$v/$name.tar.gz
+curl -fLO https://github.com/SengathitBannavong/Mini-PaaS/releases/download/$v/SHA256SUMS
+sha256sum -c SHA256SUMS && tar xzf $name.tar.gz
+sudo install $name/minipaas /usr/local/bin/
+sudo install -m 644 $name/minipaas.service /etc/systemd/system/
+
+# secrets: root-only file, never in shell history
+read -rsp 'admin password: ' pw; echo
+sudo install -d -m 700 /etc/minipaas
+{ echo "MINIPAAS_API_KEY=$(openssl rand -hex 32)"
+  echo "MINIPAAS_ADMIN_HASH='$(printf %s "$pw" | minipaas hash-password)'"; } | sudo tee /etc/minipaas/env >/dev/null
+unset pw; sudo chmod 600 /etc/minipaas/env
+
+sudo systemctl daemon-reload && sudo systemctl enable --now minipaas
+sudo grep API_KEY /etc/minipaas/env        # for `minipaas login` and CI
+```
+
+Router on `127.0.0.1:3000`, API and admin UI on `127.0.0.1:3001`. History lives in `/var/lib/minipaas/`, so routes come back after a reboot. Logs: `journalctl -u minipaas`. The service runs as a throwaway user in the `docker` group; that group is root-equivalent, so keep the API key secret.
+
+### Deploy from the command line
+
+```sh
+minipaas login                                       # paste the API key (not echoed)
+minipaas deploy app.localhost traefik/whoami:latest --replicas 2
+curl -H 'Host: app.localhost' http://127.0.0.1:3000/ # through the router
+```
+
+Every command (`apps`, `logs`, `history`, `rollback`, `delete`): [CLI](docs/reference/cli.md). The same over HTTP: [API](docs/reference/api.md). Other settings: [configuration](docs/reference/configuration.md).
+
+### Other ways to run it
+
+<details>
+<summary>Docker image</summary>
+
+```sh
+cd minipaas && docker build -f Dockerfile.release -t minipaas:0.1.0 .
+read -rsp 'admin password: ' pw; echo
+export MINIPAAS_ADMIN_HASH=$(printf %s "$pw" | docker run --rm -i minipaas:0.1.0 hash-password); unset pw
+export MINIPAAS_API_KEY=$(openssl rand -hex 32)
+docker run -d --name minipaas --restart unless-stopped --network host \
+  -v /var/run/docker.sock:/var/run/docker.sock -v minipaas:/data \
+  -e MINIPAAS_API_KEY -e MINIPAAS_ADMIN_HASH minipaas:0.1.0
+docker exec -e MINIPAAS_API_KEY minipaas minipaas deploy whoami.localhost traefik/whoami:latest --port 80
+```
+
+- `-e NAME` without a value reads it from your shell, so secrets stay out of `ps`.
+- `--network host`: the router reaches Replicas by their bridge IP. Fedora / RHEL (SELinux): add `--security-opt label=disable`.
+- The `/data` volume keeps the history across restarts.
+
+</details>
+
+<details>
+<summary>Build from source</summary>
+
+Needs Rust 2024 and Node.js 20+.
 
 ```sh
 cd minipaas
@@ -23,20 +85,12 @@ cd minipaas
 cargo build --release
 export MINIPAAS_API_KEY=$(openssl rand -hex 32)
 export MINIPAAS_ADMIN_HASH=$(read -rsp 'admin password: ' pw; echo "$pw" | target/release/minipaas hash-password)
-target/release/minipaas                   # router :3000, API + admin UI :3001
+target/release/minipaas
 ```
 
-Open http://127.0.0.1:3001/ and log in. Other settings: [configuration](docs/reference/configuration.md). Dev setup with hot reload: [development](docs/guide/development.md).
+Dev setup with hot reload: [development](docs/guide/development.md).
 
-### Deploy from the command line
-
-```sh
-target/release/minipaas login                              # paste the API key (not echoed)
-target/release/minipaas deploy app.localhost traefik/whoami:latest --replicas 2
-curl -H 'Host: app.localhost' http://127.0.0.1:3000/      # through the router
-```
-
-Every command (`apps`, `logs`, `history`, `rollback`, `delete`): [CLI](docs/reference/cli.md). The same over HTTP: [API](docs/reference/api.md).
+</details>
 
 ### When a deploy fails
 

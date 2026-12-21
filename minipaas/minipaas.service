@@ -1,0 +1,21 @@
+# /etc/systemd/system/minipaas.service. Secrets go in /etc/minipaas/env (root, 0600):
+#   MINIPAAS_API_KEY='…'
+#   MINIPAAS_ADMIN_HASH='$argon2id$…'
+[Unit]
+Description=Mini PaaS (router :3000, API and admin UI :3001)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/minipaas
+EnvironmentFile=/etc/minipaas/env
+Environment=MINIPAAS_DB=/var/lib/minipaas/minipaas.db
+DynamicUser=yes
+# docker.sock is root:docker 0660; membership is root-equivalent, so keep the API key secret
+SupplementaryGroups=docker
+StateDirectory=minipaas
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

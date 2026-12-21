@@ -24,7 +24,7 @@ All four run in one process, `minipaas`. The words used in these pages (App, Ver
 
 ## Start here
 
-1. [Installation](./guide/installation.md): build and run `minipaas`.
+1. [Installation](./guide/installation.md): install `minipaas` as a systemd service, or build it.
 2. [Quick start](./guide/quick-start.md): deploy an app and switch its version.
 3. [Routing](./concepts/routing.md) and [Deployments](./concepts/deployments.md): how it works inside.
 
@@ -32,7 +32,7 @@ All four run in one process, `minipaas`. The words used in these pages (App, Ver
 
 | Section | Pages |
 |---|---|
-| Guide | [Installation](./guide/installation.md), [Quick start](./guide/quick-start.md), [Databases](./guide/databases.md), [Development](./guide/development.md), [Benchmarking](./guide/benchmarking.md) |
+| Guide | [Installation](./guide/installation.md), [Quick start](./guide/quick-start.md), [Databases](./guide/databases.md), [Development](./guide/development.md), [Benchmarking](./guide/benchmarking.md), [Public URL](./guide/public-url.md), [Releasing](./guide/releasing.md) |
 | Concepts | [Glossary](./concepts/glossary.md), [Routing](./concepts/routing.md), [Deployments](./concepts/deployments.md), [Security](./concepts/security.md) |
 | Reference | [Configuration](./reference/configuration.md), [CLI](./reference/cli.md), [API](./reference/api.md), [Modules](./reference/modules.md), [Constants](./reference/constants.md) |
 

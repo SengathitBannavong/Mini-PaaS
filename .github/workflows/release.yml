@@ -1,0 +1,34 @@
+# Push a tag (git tag v0.1.0 && git push origin v0.1.0) to publish the binary and the systemd unit.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  linux-x86_64:
+    # oldest supported runner: the binary needs the runner's glibc or newer
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: minipaas/ui/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: minipaas/ui
+      - run: cargo build --release --locked --bin minipaas
+        working-directory: minipaas
+      - name: Show the glibc the binary needs
+        run: objdump -T minipaas/target/release/minipaas | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+      - name: Package
+        run: |
+          name=minipaas-$GITHUB_REF_NAME-linux-x86_64
+          mkdir "$name"
+          cp minipaas/target/release/minipaas minipaas/minipaas.service LICENSE "$name"/
+          tar czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" minipaas-*.tar.gz SHA256SUMS --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
