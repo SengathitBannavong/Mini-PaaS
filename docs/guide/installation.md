@@ -9,7 +9,7 @@ Install `minipaas` on one Linux machine as a systemd service, or build it from s
 ## Prerequisites
 
 - Linux x86_64 with Docker Engine. Docker Desktop does not work: the Router connects to container IPs on the `bridge` network, which Docker Desktop hides in a VM ([ADR 0002](../adr/0002-route-to-container-ip-on-bridge.md)).
-- For the release binary: glibc 2.35 or newer (`ldd --version`), e.g. Ubuntu 22.04, Debian 12, Fedora 36.
+- For the release binary: glibc 2.34 or newer (`ldd --version`), e.g. Ubuntu 22.04, Debian 12, Fedora 35, RHEL 9.
 
 ## Install a release with systemd
 

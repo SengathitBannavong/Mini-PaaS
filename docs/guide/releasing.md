@@ -24,7 +24,7 @@ Watch it with `gh run watch`. Users install it as in [Installation](./installati
 
 ## Why ubuntu-22.04
 
-A binary needs the glibc it was built against or newer. Building on the oldest supported runner lets the binary run on more distros (glibc 2.35+).
+A binary needs the glibc it was built against or newer. Building on the oldest supported runner lets the binary run on more distros (glibc 2.34+).
 
 ## Docker image
 

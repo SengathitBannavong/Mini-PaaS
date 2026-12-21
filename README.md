@@ -19,7 +19,7 @@ Needs Linux x86_64 with Docker Engine (not Docker Desktop: [ADR 0002](docs/adr/0
 
 ### Install with systemd
 
-The binary holds the server, the admin UI and the CLI. Each `v*` tag publishes it on [Releases](https://github.com/SengathitBannavong/Mini-PaaS/releases) (needs glibc 2.35+).
+The binary holds the server, the admin UI and the CLI. Each `v*` tag publishes it on [Releases](https://github.com/SengathitBannavong/Mini-PaaS/releases) (needs glibc 2.34+).
 
 ```sh
 v=v1.0.0; name=minipaas-$v-linux-x86_64
