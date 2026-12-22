@@ -32,7 +32,7 @@ All four run in one process, `minipaas`. The words used in these pages (App, Ver
 
 | Section | Pages |
 |---|---|
-| Guide | [Installation](./guide/installation.md), [Quick start](./guide/quick-start.md), [Databases](./guide/databases.md), [Development](./guide/development.md), [Benchmarking](./guide/benchmarking.md), [Public URL](./guide/public-url.md), [Releasing](./guide/releasing.md) |
+| Guide | [Installation](./guide/installation.md), [Quick start](./guide/quick-start.md), [Images](./guide/images.md), [Databases](./guide/databases.md), [Development](./guide/development.md), [Benchmarking](./guide/benchmarking.md), [Public URL](./guide/public-url.md), [Releasing](./guide/releasing.md) |
 | Concepts | [Glossary](./concepts/glossary.md), [Routing](./concepts/routing.md), [Deployments](./concepts/deployments.md), [Security](./concepts/security.md) |
 | Reference | [Configuration](./reference/configuration.md), [CLI](./reference/cli.md), [API](./reference/api.md), [Modules](./reference/modules.md), [Constants](./reference/constants.md) |
 

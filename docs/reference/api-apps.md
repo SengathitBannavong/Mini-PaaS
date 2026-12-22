@@ -14,7 +14,7 @@ Start a Deployment: pull, start green, wait Ready, swap the Route, drain blue ([
 
 | Field | Type | Required | Default |
 |---|---|---|---|
-| `image` | string | yes | — must be pullable from a registry (the Version is its digest). No tag means `:latest` |
+| `image` | string | yes | — must be pullable from a registry without login ([images](../guide/images.md); the Version is its digest). No tag means `:latest` |
 | `port` | integer | no | the image's single `EXPOSE` port |
 | `health_path` | string | no | `/` |
 | `replicas` | integer 1–255 | no | `1` (`0` is treated as `1`) |
