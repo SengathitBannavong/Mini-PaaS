@@ -14,6 +14,8 @@ Every fixed number the routing and deploy algorithms use, and where it is set in
 | 300 s | image pull limit | `docker.rs` `pull` |
 | 1 s | most frequent pull `progress` event | `docker.rs` `pull` |
 | 256 | SSE broadcast buffer | `main.rs` |
+| 100 ms | pause after a failed `accept` on the Router port | `main.rs` `ACCEPT_RETRY` |
+| 65536 | open files, two per proxied request | `minipaas.service` `LimitNOFILE` |
 | 50 | rows in `GET /deployments` | `api.rs` `history` |
 | 8 h | session lifetime | `auth.rs` `TTL`, cookie `Max-Age=28800` |
 | 32 chars | minimum API key length | `main.rs` |

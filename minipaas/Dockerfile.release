@@ -1,5 +1,5 @@
 # minipaas itself: UI, server and CLI in one image (Dockerfile = the bench test app).
-#   docker build -f Dockerfile.release -t minipaas:1.0.0 .
+#   docker build -f Dockerfile.release -t minipaas:1.0.2 .
 FROM node:24-slim AS ui
 WORKDIR /ui
 COPY ui/package.json ui/package-lock.json ./

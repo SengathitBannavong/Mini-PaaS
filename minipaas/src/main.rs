@@ -10,6 +10,7 @@ use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::net::TcpListener;
 
 use crate::control::deploy::AppState;
@@ -57,10 +58,8 @@ async fn main() -> Result<(), control::docker::Error> {
     println!("Rebuilding routes from running containers...");
     control::deploy::recover(&state).await?;
 
-    tokio::try_join!(
-        serve(listener, gateway),
-        axum::serve(api_listener, control::api::app(state)).into_future()
-    )?;
+    tokio::spawn(serve(listener, gateway));
+    axum::serve(api_listener, control::api::app(state)).await?;
     Ok(())
 }
 
@@ -112,9 +111,19 @@ fn pipeline() -> MiddlewarePipeline {
     pipeline
 }
 
-async fn serve(listener: TcpListener, gateway: Arc<Gateway>) -> std::io::Result<()> {
+/// Pause after a failed accept, so running out of files does not become a busy loop
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
+async fn serve(listener: TcpListener, gateway: Arc<Gateway>) {
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer) = match listener.accept().await {
+            Ok(conn) => conn,
+            Err(e) => {
+                eprintln!("  [router] accept: {e}");
+                tokio::time::sleep(ACCEPT_RETRY).await;
+                continue;
+            }
+        };
         let io = TokioIo::new(stream);
         let gateway = gateway.clone();
 
@@ -278,5 +287,43 @@ mod tests {
         // Swap while running: the next request goes to green
         router.set_route("app.localhost", "/", vec![green.as_str()]);
         assert_eq!(get(addr, "app.localhost", "/").await.1, "green / a=1");
+    }
+
+    /// The file limit is per process, so the real test runs in a child process with a low one
+    #[test]
+    fn router_survives_running_out_of_files() {
+        let status = std::process::Command::new("sh")
+            .args([
+                "-c",
+                "ulimit -n 64 && exec \"$0\" --ignored --exact tests::out_of_files_child",
+            ])
+            .arg(std::env::current_exe().unwrap())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[tokio::test]
+    #[ignore = "started by router_survives_running_out_of_files"]
+    async fn out_of_files_child() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let gateway = Gateway {
+            router: Arc::new(Router::new()),
+            pipeline: pipeline(),
+            client: proxy::new_client(),
+        };
+        tokio::spawn(serve(listener, Arc::new(gateway)));
+
+        let mut open = Vec::new();
+        while let Ok(conn) = TcpStream::connect(addr).await {
+            open.push(conn);
+            assert!(open.len() < 64, "the file limit is not in force");
+        }
+        tokio::time::sleep(ACCEPT_RETRY * 2).await;
+        drop(open);
+        tokio::time::sleep(ACCEPT_RETRY * 2).await;
+
+        assert_eq!(get(addr, "none.localhost", "/").await.0, 404);
     }
 }

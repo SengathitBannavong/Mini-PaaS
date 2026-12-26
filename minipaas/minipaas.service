@@ -15,6 +15,8 @@ DynamicUser=yes
 # docker.sock is root:docker 0660; membership is root-equivalent, so keep the API key secret
 SupplementaryGroups=docker
 StateDirectory=minipaas
+# Every connection is an open file, two per proxied request; the systemd default is 1024
+LimitNOFILE=65536
 Restart=on-failure
 
 [Install]

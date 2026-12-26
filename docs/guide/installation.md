@@ -16,7 +16,7 @@ Install `minipaas` on one Linux machine as a systemd service, upgrade or remove 
 Each `v*` tag publishes a tarball on GitHub Releases with the binary (server, CLI and UI in one file) and `minipaas.service`.
 
 ```sh
-v=v1.0.0; name=minipaas-$v-linux-x86_64
+v=v1.0.2; name=minipaas-$v-linux-x86_64
 curl -fLO https://github.com/SengathitBannavong/Mini-PaaS/releases/download/$v/$name.tar.gz
 curl -fLO https://github.com/SengathitBannavong/Mini-PaaS/releases/download/$v/SHA256SUMS
 sha256sum -c SHA256SUMS && tar xzf $name.tar.gz
@@ -53,21 +53,23 @@ The unit runs `minipaas` as a throwaway user (`DynamicUser`) in the `docker` gro
 
 ## Upgrade
 
-Install the new binary over the old one and restart the service.
+Install the new binary and unit file over the old ones and restart the service.
 
 ```sh
-v=v1.1.0; name=minipaas-$v-linux-x86_64
+v=v1.0.2; name=minipaas-$v-linux-x86_64
 curl -fLO https://github.com/SengathitBannavong/Mini-PaaS/releases/download/$v/$name.tar.gz
 curl -fLO https://github.com/SengathitBannavong/Mini-PaaS/releases/download/$v/SHA256SUMS
 sha256sum -c SHA256SUMS && tar xzf $name.tar.gz
 sudo install $name/minipaas /usr/local/bin/
-sudo systemctl restart minipaas
+sudo install -m 644 $name/minipaas.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl restart minipaas
 ```
 
 - Apps keep running: their containers are not children of `minipaas`, and on start it routes to them again (`recover`, see [Deployments](../concepts/deployments.md)). The Router does not answer for the second the restart takes.
 - The database upgrades itself when it opens.
 - A Deployment running during the restart is marked `interrupted`, and admin sessions end (they live in memory).
-- If the new release ships a changed `minipaas.service`, install it too and run `sudo systemctl daemon-reload` before the restart.
+- Upgrading from v1.0.0: do not reboot the machine first. That version removes the stopped containers at start-up instead of starting them.
+- Own changes to the unit file are overwritten; keep them in `sudo systemctl edit minipaas`.
 
 ## Uninstall
 

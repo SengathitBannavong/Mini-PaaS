@@ -22,7 +22,7 @@ Needs Linux x86_64 with Docker Engine (not Docker Desktop: [ADR 0002](docs/adr/0
 The binary holds the server, the admin UI and the CLI. Each `v*` tag publishes it on [Releases](https://github.com/SengathitBannavong/Mini-PaaS/releases) (needs glibc 2.34+).
 
 ```sh
-v=v1.0.0; name=minipaas-$v-linux-x86_64
+v=v1.0.2; name=minipaas-$v-linux-x86_64
 curl -fLO https://github.com/SengathitBannavong/Mini-PaaS/releases/download/$v/$name.tar.gz
 curl -fLO https://github.com/SengathitBannavong/Mini-PaaS/releases/download/$v/SHA256SUMS
 sha256sum -c SHA256SUMS && tar xzf $name.tar.gz
@@ -58,13 +58,13 @@ Every command (`apps`, `logs`, `history`, `rollback`, `delete`): [CLI](docs/refe
 <summary>Docker image</summary>
 
 ```sh
-cd minipaas && docker build -f Dockerfile.release -t minipaas:1.0.0 .
+cd minipaas && docker build -f Dockerfile.release -t minipaas:1.0.2 .
 read -rsp 'admin password: ' pw; echo
-export MINIPAAS_ADMIN_HASH=$(printf %s "$pw" | docker run --rm -i minipaas:1.0.0 hash-password); unset pw
+export MINIPAAS_ADMIN_HASH=$(printf %s "$pw" | docker run --rm -i minipaas:1.0.2 hash-password); unset pw
 export MINIPAAS_API_KEY=$(openssl rand -hex 32)
 docker run -d --name minipaas --restart unless-stopped --network host \
   -v /var/run/docker.sock:/var/run/docker.sock -v minipaas:/data \
-  -e MINIPAAS_API_KEY -e MINIPAAS_ADMIN_HASH minipaas:1.0.0
+  -e MINIPAAS_API_KEY -e MINIPAAS_ADMIN_HASH minipaas:1.0.2
 docker exec -e MINIPAAS_API_KEY minipaas minipaas deploy whoami.localhost traefik/whoami:latest --port 80
 ```
 

@@ -83,5 +83,6 @@ These must stay true; break one only with a new ADR.
 - HTTP/1.1 only, no TLS, no WebSocket or other protocol upgrades.
 - **Stateless HTTP apps only**: no volumes, and each deploy replaces the containers. Databases run outside: [docs/databases.md](docs/guide/databases.md).
 - Requests longer than the 30 s drain window are cut during a Version switch.
+- No connection limit of its own: the open-file limit (`LimitNOFILE`) is the ceiling. At the limit new connections wait or get `502`; the process keeps running.
 - Sessions live in memory: a restart logs the admin out. One admin account.
 - Out of scope: building images from source, private registries, automatic rollback after a switch, multi-tenant isolation, path-prefix routing, multiple users.
