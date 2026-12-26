@@ -48,6 +48,10 @@ Memory: RSS of every process in the system's cgroup (minipaas' scope, the Nginx 
 (`idle_rss_mb`) and the highest value during it, sampled every second (`peak_rss_mb`). App containers and the Docker
 daemon are not counted. See `bench/spec.md` section 8.
 
+## Recovery time
+
+`bench/recover.py [RUNS]` measures how long an App stays unreachable when `minipaas` restarts: from the process start to the first `200`, with its container still running (`crash`) or stopped as after a host reboot (`reboot`). It writes `bench/results/<date_time>_recover/`. It refuses to start while `bench.sh` runs or when `minipaas` containers exist on the machine.
+
 ## Results
 
 - `bench/report.py` reads `/tmp/bench`
